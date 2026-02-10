@@ -5,8 +5,8 @@ export interface Message {
   timestamp: Date
 }
 
-const API_BASE = 'http://localhost:3001'
-const WS_BASE = 'ws://localhost:3001'
+const API_BASE = 'http://localhost:3015'
+const WS_BASE = 'ws://localhost:3015'
 
 export async function sendMessage(phone: string, message: string): Promise<string> {
   const response = await fetch(`${API_BASE}/api/chat`, {

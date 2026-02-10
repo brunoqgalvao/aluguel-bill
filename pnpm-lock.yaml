@@ -61,7 +61,7 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
-  packages/frontend:
+  packages/mock_whatsapp:
     dependencies:
       svelte:
         specifier: ^4.2.8

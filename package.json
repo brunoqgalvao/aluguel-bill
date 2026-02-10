@@ -3,9 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "pnpm --parallel --recursive dev",
+    "dev": "./scripts/dev.sh",
     "dev:backend": "pnpm --filter backend dev",
-    "dev:frontend": "pnpm --filter frontend dev"
+    "dev:mock_whatsapp": "pnpm --filter mock_whatsapp dev",
+    "dev:tunnel": "./scripts/tunnel.sh",
+    "dev:no-tunnel": "pnpm --parallel --recursive dev"
   },
   "devDependencies": {
     "typescript": "^5.3.3"

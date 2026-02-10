@@ -1,24 +1,27 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
-import dotenv from 'dotenv';
 import { handleChat } from './routes/chat.js';
+import { handleGetUserState } from './routes/debug.js';
+import { handleWhatsAppWebhook, handleWhatsAppVerification } from './routes/whatsapp.js';
 import { wsManager } from './ws.js';
 
-dotenv.config();
-
 const app = express();
-const PORT = 3001;
+const PORT = 3015;
 
 // Middleware
 app.use(cors({
-  origin: 'http://localhost:5173',
+  origin: ['http://localhost:5173', 'http://localhost:5174'],
   credentials: true,
 }));
 app.use(express.json());
 
 // Routes
 app.post('/api/chat', handleChat);
+app.get('/api/debug/users/:phone/state', handleGetUserState);
+app.post('/webhook/whatsapp', handleWhatsAppWebhook);
+app.get('/webhook/whatsapp', handleWhatsAppVerification);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
@@ -31,7 +34,9 @@ const server = createServer(app);
 wsManager.initialize(server);
 
 server.listen(PORT, () => {
+  const webhookBase = process.env.WEBHOOK_BASE_URL || `http://localhost:${PORT}`;
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   console.log(`🔌 WebSocket server ready`);
-  console.log(`📱 Mock phone number: 5511991625959`);
+  console.log(`📱 WhatsApp webhook: ${webhookBase}/webhook/whatsapp`);
+  console.log(`📱 Business number: ${process.env.WHATSAPP_BUSINESS_NUMBER || '(not set)'}`);
 });
