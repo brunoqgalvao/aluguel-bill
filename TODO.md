@@ -22,16 +22,28 @@
 
 ## 2. WhatsApp Integration (Real)
 
-- [ ] Research WhatsApp Business API / Cloud API setup
-- [ ] Implement webhook endpoint for incoming WhatsApp messages
-- [ ] Implement outbound message sending via WhatsApp API
-- [ ] Map WhatsApp phone numbers to internal user/conversation model
-- [ ] Handle WhatsApp message types (text, media, templates)
-- [ ] Design WhatsApp-native onboarding flow (name, PIX key, profession)
-- [ ] Persist onboarding state machine per user
-- [ ] Persist onboarding profile fields (`name`, `pix_key`, `profession`)
-- [ ] Implement onboarding completion handoff to financial assistant flow
-- [ ] Implement session abstraction with inactivity rollover (>3 days)
+- [x] Research WhatsApp Business API / Cloud API setup
+- [x] Implement webhook endpoint for incoming WhatsApp messages
+- [x] Implement outbound message sending via Zap Gateway `/api/send`
+- [x] Map WhatsApp phone numbers to internal user/conversation model
+- [?claude] Handle WhatsApp message types: audio (Whisper transcription), images (Claude vision), message batching/debounce
+- [ ] Handle WhatsApp templates
+- [x] Design WhatsApp-native onboarding flow (name, PIX key, profession)
+- [x] Persist onboarding state machine per user
+- [x] Persist onboarding profile fields (`name`, `pix_key`, `profession`)
+- [x] Implement onboarding completion handoff to financial assistant flow
+- [x] Implement session abstraction with inactivity rollover (>3 days)
+- [x] Ngrok tunnel with auto-registration in `pnpm dev`
+- [x] Implement interactive onboarding UX (buttons/list) with text fallback
+- [x] Parse and normalize interactive webhook replies (`button_reply`, `list_reply`)
+- [x] Add WhatsApp Flow entrypoint + screen routing for onboarding (draft mode)
+- [ ] Enforce WhatsApp 24h customer-service window (template fallback outside window)
+- [ ] Add idempotency/deduplication using inbound WhatsApp `messages[].id`
+- [ ] Track delivery/read statuses for operational visibility
+- [ ] Add throughput controls for pair-rate / burst protection
+- [x] Configure multi-page WhatsApp Flow form with PIX confirmation step
+- [x] Add programmatic WhatsApp Flow provisioning CLI (create/upload/publish)
+- [ ] Resolve Meta Integrity requirements blocking Flow publish/send
 
 ## 3. Backend - Chat & AI
 

@@ -3,7 +3,11 @@ import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
 import { handleChat } from './routes/chat.js';
-import { handleGetUserState } from './routes/debug.js';
+import {
+  handleGetUserState,
+  handleResetUserOnboarding,
+  handleSendOnboardingFlowPreview,
+} from './routes/debug.js';
 import { handleWhatsAppWebhook, handleWhatsAppVerification } from './routes/whatsapp.js';
 import { wsManager } from './ws.js';
 
@@ -20,6 +24,8 @@ app.use(express.json());
 // Routes
 app.post('/api/chat', handleChat);
 app.get('/api/debug/users/:phone/state', handleGetUserState);
+app.post('/api/debug/users/:phone/reset-onboarding', handleResetUserOnboarding);
+app.post('/api/debug/users/:phone/send-onboarding-flow', handleSendOnboardingFlowPreview);
 app.post('/webhook/whatsapp', handleWhatsAppWebhook);
 app.get('/webhook/whatsapp', handleWhatsAppVerification);
 

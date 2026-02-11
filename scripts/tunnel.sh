@@ -7,7 +7,7 @@ set -euo pipefail
 BACKEND_PORT="${BACKEND_PORT:-3015}"
 ZAP_GATEWAY_URL="${ZAP_GATEWAY_URL:-https://zap-gateway-421768392012.us-central1.run.app}"
 ZAP_GATEWAY_API_KEY="${ZAP_GATEWAY_API_KEY:-admin-gateway}"
-WHATSAPP_BUSINESS_NUMBER="${WHATSAPP_BUSINESS_NUMBER:-5511952132671}"
+WHATSAPP_BUSINESS_NUMBER="${WHATSAPP_BUSINESS_NUMBER:-5511939041011}"
 
 # Check ngrok is installed
 if ! command -v ngrok &> /dev/null; then

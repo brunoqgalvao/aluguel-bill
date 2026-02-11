@@ -1,0 +1,653 @@
+{
+  "version": "7.1",
+  "data_api_version": "3.0",
+  "routing_model": {
+    "START": ["REGISTRATION_TYPE"],
+    "REGISTRATION_TYPE": ["PIX_KEY"],
+    "PIX_KEY": ["PERSONAL_DATA"],
+    "PERSONAL_DATA": ["ADDRESS"],
+    "ADDRESS": ["BUSINESS_PROFILE"],
+    "BUSINESS_PROFILE": ["REVIEW"]
+  },
+  "screens": [
+    {
+      "id": "START",
+      "title": "Iniciar Cadastro Gratis",
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Por onde quer comecar?"
+          },
+          {
+            "type": "TextBody",
+            "text": "Escolha uma opcao para iniciar o onboarding no CarCap."
+          },
+          {
+            "type": "Form",
+            "name": "start_form",
+            "children": [
+              {
+                "type": "RadioButtonsGroup",
+                "label": "Opcao",
+                "name": "entry_point",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "signup",
+                    "title": "Cadastrar gratis",
+                    "description": "Criar conta e configurar seu recebimento"
+                  },
+                  {
+                    "id": "learn_more",
+                    "title": "Quero saber mais",
+                    "description": "Entender como o CarCap funciona"
+                  }
+                ]
+              },
+              {
+                "type": "Footer",
+                "label": "Proximo",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "REGISTRATION_TYPE"
+                  },
+                  "payload": {
+                    "entry_point": "${form.entry_point}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "REGISTRATION_TYPE",
+      "title": "Tipo de Cadastro",
+      "data": {
+        "entry_point": {
+          "type": "string",
+          "__example__": "signup"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Que tipo de cadastro faz mais sentido para voce?"
+          },
+          {
+            "type": "Form",
+            "name": "registration_form",
+            "children": [
+              {
+                "type": "RadioButtonsGroup",
+                "label": "Tipo",
+                "name": "registration_type",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "cpf",
+                    "title": "CPF",
+                    "description": "Receber na conta Pessoa Fisica"
+                  },
+                  {
+                    "id": "cnpj",
+                    "title": "CNPJ",
+                    "description": "Receber na conta da empresa"
+                  }
+                ]
+              },
+              {
+                "type": "Footer",
+                "label": "Proximo",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "PIX_KEY"
+                  },
+                  "payload": {
+                    "entry_point": "${data.entry_point}",
+                    "registration_type": "${form.registration_type}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "PIX_KEY",
+      "title": "Cadastro Oi Bill",
+      "data": {
+        "entry_point": {
+          "type": "string",
+          "__example__": "signup"
+        },
+        "registration_type": {
+          "type": "string",
+          "__example__": "cpf"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Receba na hora, no Pix da sua escolha"
+          },
+          {
+            "type": "TextBody",
+            "text": "Informe a chave Pix da conta onde deseja receber as cobrancas."
+          },
+          {
+            "type": "Form",
+            "name": "pix_form",
+            "children": [
+              {
+                "type": "TextInput",
+                "label": "Chave Pix",
+                "name": "pix_key",
+                "required": true,
+                "helper-text": "Aceita CPF/CNPJ, e-mail, telefone ou chave aleatoria"
+              },
+              {
+                "type": "Footer",
+                "label": "Confirmar",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "PERSONAL_DATA"
+                  },
+                  "payload": {
+                    "entry_point": "${data.entry_point}",
+                    "registration_type": "${data.registration_type}",
+                    "pix_key": "${form.pix_key}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "PERSONAL_DATA",
+      "title": "Dados Pessoais",
+      "data": {
+        "entry_point": {
+          "type": "string",
+          "__example__": "signup"
+        },
+        "registration_type": {
+          "type": "string",
+          "__example__": "cpf"
+        },
+        "pix_key": {
+          "type": "string",
+          "__example__": "5511990001111"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Complete os dados pessoais"
+          },
+          {
+            "type": "Form",
+            "name": "personal_form",
+            "children": [
+              {
+                "type": "TextInput",
+                "label": "Nome completo",
+                "name": "full_name",
+                "required": true
+              },
+              {
+                "type": "TextInput",
+                "label": "CPF/CNPJ",
+                "name": "cpf_cnpj",
+                "required": true,
+                "input-type": "number",
+                "helper-text": "Somente numeros"
+              },
+              {
+                "type": "TextInput",
+                "label": "E-mail",
+                "name": "email",
+                "required": true,
+                "input-type": "email"
+              },
+              {
+                "type": "Footer",
+                "label": "Continuar",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "ADDRESS"
+                  },
+                  "payload": {
+                    "entry_point": "${data.entry_point}",
+                    "registration_type": "${data.registration_type}",
+                    "pix_key": "${data.pix_key}",
+                    "full_name": "${form.full_name}",
+                    "cpf_cnpj": "${form.cpf_cnpj}",
+                    "email": "${form.email}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ADDRESS",
+      "title": "Endereco",
+      "data": {
+        "entry_point": {
+          "type": "string",
+          "__example__": "signup"
+        },
+        "registration_type": {
+          "type": "string",
+          "__example__": "cpf"
+        },
+        "pix_key": {
+          "type": "string",
+          "__example__": "5511990001111"
+        },
+        "full_name": {
+          "type": "string",
+          "__example__": "Jose da Silva"
+        },
+        "cpf_cnpj": {
+          "type": "string",
+          "__example__": "12345678900"
+        },
+        "email": {
+          "type": "string",
+          "__example__": "jose@email.com"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Complete seu endereco"
+          },
+          {
+            "type": "Form",
+            "name": "address_form",
+            "children": [
+              {
+                "type": "TextInput",
+                "label": "CEP",
+                "name": "cep",
+                "required": true,
+                "input-type": "number"
+              },
+              {
+                "type": "TextInput",
+                "label": "Logradouro",
+                "name": "street",
+                "required": true
+              },
+              {
+                "type": "TextInput",
+                "label": "Cidade",
+                "name": "city",
+                "required": true
+              },
+              {
+                "type": "TextInput",
+                "label": "Estado",
+                "name": "state",
+                "required": true
+              },
+              {
+                "type": "TextInput",
+                "label": "Numero",
+                "name": "address_number",
+                "required": true
+              },
+              {
+                "type": "TextInput",
+                "label": "Complemento",
+                "name": "address_complement",
+                "required": false
+              },
+              {
+                "type": "Footer",
+                "label": "Continuar",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "BUSINESS_PROFILE"
+                  },
+                  "payload": {
+                    "entry_point": "${data.entry_point}",
+                    "registration_type": "${data.registration_type}",
+                    "pix_key": "${data.pix_key}",
+                    "full_name": "${data.full_name}",
+                    "cpf_cnpj": "${data.cpf_cnpj}",
+                    "email": "${data.email}",
+                    "cep": "${form.cep}",
+                    "street": "${form.street}",
+                    "city": "${form.city}",
+                    "state": "${form.state}",
+                    "address_number": "${form.address_number}",
+                    "address_complement": "${form.address_complement}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "BUSINESS_PROFILE",
+      "title": "Seu Negocio",
+      "data": {
+        "entry_point": {
+          "type": "string",
+          "__example__": "signup"
+        },
+        "registration_type": {
+          "type": "string",
+          "__example__": "cpf"
+        },
+        "pix_key": {
+          "type": "string",
+          "__example__": "5511990001111"
+        },
+        "full_name": {
+          "type": "string",
+          "__example__": "Jose da Silva"
+        },
+        "cpf_cnpj": {
+          "type": "string",
+          "__example__": "12345678900"
+        },
+        "email": {
+          "type": "string",
+          "__example__": "jose@email.com"
+        },
+        "cep": {
+          "type": "string",
+          "__example__": "01408001"
+        },
+        "street": {
+          "type": "string",
+          "__example__": "Alameda Casa Branca"
+        },
+        "city": {
+          "type": "string",
+          "__example__": "Sao Paulo"
+        },
+        "state": {
+          "type": "string",
+          "__example__": "SP"
+        },
+        "address_number": {
+          "type": "string",
+          "__example__": "1111"
+        },
+        "address_complement": {
+          "type": "string",
+          "__example__": "Apto 10"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Conte mais sobre seu negocio"
+          },
+          {
+            "type": "Form",
+            "name": "business_form",
+            "children": [
+              {
+                "type": "Dropdown",
+                "label": "Area de trabalho",
+                "name": "business_area",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "financeiro",
+                    "title": "Financeiro"
+                  },
+                  {
+                    "id": "varejo",
+                    "title": "Varejo"
+                  },
+                  {
+                    "id": "servicos",
+                    "title": "Servicos"
+                  },
+                  {
+                    "id": "autonomo",
+                    "title": "Autonomo"
+                  },
+                  {
+                    "id": "outros",
+                    "title": "Outros"
+                  }
+                ]
+              },
+              {
+                "type": "Dropdown",
+                "label": "Qtd. de clientes por mes",
+                "name": "monthly_client_volume",
+                "required": true,
+                "data-source": [
+                  {
+                    "id": "ate_20",
+                    "title": "Ate 20"
+                  },
+                  {
+                    "id": "21_100",
+                    "title": "21 a 100"
+                  },
+                  {
+                    "id": "101_500",
+                    "title": "101 a 500"
+                  },
+                  {
+                    "id": "mais_500",
+                    "title": "Mais de 500"
+                  }
+                ]
+              },
+              {
+                "type": "TextInput",
+                "label": "Profissao",
+                "name": "profession",
+                "required": true
+              },
+              {
+                "type": "Footer",
+                "label": "Continuar",
+                "on-click-action": {
+                  "name": "navigate",
+                  "next": {
+                    "type": "screen",
+                    "name": "REVIEW"
+                  },
+                  "payload": {
+                    "entry_point": "${data.entry_point}",
+                    "registration_type": "${data.registration_type}",
+                    "pix_key": "${data.pix_key}",
+                    "full_name": "${data.full_name}",
+                    "cpf_cnpj": "${data.cpf_cnpj}",
+                    "email": "${data.email}",
+                    "cep": "${data.cep}",
+                    "street": "${data.street}",
+                    "city": "${data.city}",
+                    "state": "${data.state}",
+                    "address_number": "${data.address_number}",
+                    "address_complement": "${data.address_complement}",
+                    "business_area": "${form.business_area}",
+                    "monthly_client_volume": "${form.monthly_client_volume}",
+                    "profession": "${form.profession}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "REVIEW",
+      "title": "Concluir Cadastro",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "entry_point": {
+          "type": "string",
+          "__example__": "signup"
+        },
+        "registration_type": {
+          "type": "string",
+          "__example__": "cpf"
+        },
+        "pix_key": {
+          "type": "string",
+          "__example__": "5511990001111"
+        },
+        "full_name": {
+          "type": "string",
+          "__example__": "Jose da Silva"
+        },
+        "cpf_cnpj": {
+          "type": "string",
+          "__example__": "12345678900"
+        },
+        "email": {
+          "type": "string",
+          "__example__": "jose@email.com"
+        },
+        "cep": {
+          "type": "string",
+          "__example__": "01408001"
+        },
+        "street": {
+          "type": "string",
+          "__example__": "Alameda Casa Branca"
+        },
+        "city": {
+          "type": "string",
+          "__example__": "Sao Paulo"
+        },
+        "state": {
+          "type": "string",
+          "__example__": "SP"
+        },
+        "address_number": {
+          "type": "string",
+          "__example__": "1111"
+        },
+        "address_complement": {
+          "type": "string",
+          "__example__": "Apto 10"
+        },
+        "business_area": {
+          "type": "string",
+          "__example__": "financeiro"
+        },
+        "monthly_client_volume": {
+          "type": "string",
+          "__example__": "21_100"
+        },
+        "profession": {
+          "type": "string",
+          "__example__": "Consultor"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "Confirme os dados para concluir"
+          },
+          {
+            "type": "TextBody",
+            "text": "Nome: ${data.full_name}"
+          },
+          {
+            "type": "TextBody",
+            "text": "CPF/CNPJ: ${data.cpf_cnpj}"
+          },
+          {
+            "type": "TextBody",
+            "text": "E-mail: ${data.email}"
+          },
+          {
+            "type": "TextBody",
+            "text": "Chave Pix: ${data.pix_key}"
+          },
+          {
+            "type": "TextBody",
+            "text": "Profissao: ${data.profession}"
+          },
+          {
+            "type": "Form",
+            "name": "review_form",
+            "children": [
+              {
+                "type": "OptIn",
+                "name": "accept_terms",
+                "label": "Eu concordo com os termos"
+              },
+              {
+                "type": "Footer",
+                "label": "Concluir",
+                "enabled": "${form.accept_terms}",
+                "on-click-action": {
+                  "name": "complete",
+                  "payload": {
+                    "entry_point": "${data.entry_point}",
+                    "registration_type": "${data.registration_type}",
+                    "name": "${data.full_name}",
+                    "full_name": "${data.full_name}",
+                    "pix_key": "${data.pix_key}",
+                    "profession": "${data.profession}",
+                    "cpf_cnpj": "${data.cpf_cnpj}",
+                    "email": "${data.email}",
+                    "cep": "${data.cep}",
+                    "street": "${data.street}",
+                    "city": "${data.city}",
+                    "state": "${data.state}",
+                    "address_number": "${data.address_number}",
+                    "address_complement": "${data.address_complement}",
+                    "business_area": "${data.business_area}",
+                    "monthly_client_volume": "${data.monthly_client_volume}",
+                    "accept_terms": "${form.accept_terms}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { pgEnum, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { date, numeric, pgEnum, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 
 export const onboardingStateEnum = pgEnum('onboarding_state', [
   'needs_name',
@@ -50,3 +50,70 @@ export type NewSession = typeof sessions.$inferInsert;
 
 export type Message = typeof messages.$inferSelect;
 export type NewMessage = typeof messages.$inferInsert;
+
+// --- Financial Domain ---
+
+export const receivableStatusEnum = pgEnum('receivable_status', [
+  'pending',
+  'overdue',
+  'paid',
+  'cancelled',
+]);
+
+export const cobrancaTypeEnum = pgEnum('cobranca_type', ['reminder', 'pix_link']);
+
+export const cobrancaStatusEnum = pgEnum('cobranca_status', [
+  'pending',
+  'sent',
+  'paid',
+  'failed',
+]);
+
+export const clients = pgTable('clients', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  name: varchar('name', { length: 255 }).notNull(),
+  phone: varchar('phone', { length: 50 }),
+  email: varchar('email', { length: 255 }),
+  cpfCnpj: varchar('cpf_cnpj', { length: 18 }),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const receivables = pgTable('receivables', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  clientId: uuid('client_id').references(() => clients.id).notNull(),
+  description: varchar('description', { length: 500 }).notNull(),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  dueDate: date('due_date').notNull(),
+  status: receivableStatusEnum('status').notNull().default('pending'),
+  paidAt: timestamp('paid_at'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const cobrancas = pgTable('cobrancas', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  receivableId: uuid('receivable_id').references(() => receivables.id).notNull(),
+  type: cobrancaTypeEnum('type').notNull(),
+  status: cobrancaStatusEnum('status').notNull().default('pending'),
+  sentAt: timestamp('sent_at'),
+  paidAt: timestamp('paid_at'),
+  pixPayload: text('pix_payload'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export type Client = typeof clients.$inferSelect;
+export type NewClient = typeof clients.$inferInsert;
+
+export type Receivable = typeof receivables.$inferSelect;
+export type NewReceivable = typeof receivables.$inferInsert;
+
+export type Cobranca = typeof cobrancas.$inferSelect;
+export type NewCobranca = typeof cobrancas.$inferInsert;
