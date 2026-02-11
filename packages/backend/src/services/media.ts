@@ -105,3 +105,94 @@ export function imageToBase64(media: DownloadedMedia): { type: 'base64'; media_t
     data: media.buffer.toString('base64'),
   };
 }
+
+export interface ParsedDocument {
+  /** 'pdf' goes native to Claude, 'text' goes as PlainTextSource */
+  kind: 'pdf' | 'text';
+  /** For PDF: base64 string. For text: the extracted plain text. */
+  data: string;
+  filename: string;
+  mimeType: string;
+}
+
+/** MIME types we know how to handle */
+const PARSEABLE_MIMES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // docx
+  'application/msword', // doc (older)
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // xlsx
+  'application/vnd.ms-excel', // xls
+  'text/csv',
+  'text/plain',
+]);
+
+export function isParseableDocument(mimeType: string): boolean {
+  return PARSEABLE_MIMES.has(mimeType);
+}
+
+/**
+ * Parse a downloaded document into a format Claude can consume.
+ * - PDF → base64 (Claude reads PDFs natively via DocumentBlockParam)
+ * - DOCX → extract text via mammoth
+ * - XLSX/XLS → extract text via xlsx (sheet by sheet, tab-separated)
+ * - CSV/TXT → pass through as-is
+ */
+export async function parseDocument(media: DownloadedMedia, filename: string): Promise<ParsedDocument> {
+  const mime = media.mimeType;
+
+  if (mime === 'application/pdf') {
+    return {
+      kind: 'pdf',
+      data: media.buffer.toString('base64'),
+      filename,
+      mimeType: mime,
+    };
+  }
+
+  if (
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    mime === 'application/msword'
+  ) {
+    const mammoth = await import('mammoth');
+    const result = await mammoth.extractRawText({ buffer: media.buffer });
+    console.log(`[Media] Parsed DOCX ${media.mediaId}: ${result.value.length} chars`);
+    return {
+      kind: 'text',
+      data: result.value,
+      filename,
+      mimeType: mime,
+    };
+  }
+
+  if (
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    mime === 'application/vnd.ms-excel'
+  ) {
+    const XLSX = await import('xlsx');
+    const workbook = XLSX.read(media.buffer, { type: 'buffer' });
+    const sheets: string[] = [];
+    for (const sheetName of workbook.SheetNames) {
+      const sheet = workbook.Sheets[sheetName];
+      const text = XLSX.utils.sheet_to_csv(sheet);
+      sheets.push(`--- ${sheetName} ---\n${text}`);
+    }
+    const fullText = sheets.join('\n\n');
+    console.log(`[Media] Parsed XLSX ${media.mediaId}: ${workbook.SheetNames.length} sheets, ${fullText.length} chars`);
+    return {
+      kind: 'text',
+      data: fullText,
+      filename,
+      mimeType: mime,
+    };
+  }
+
+  // CSV, TXT — just read as UTF-8
+  const text = media.buffer.toString('utf-8');
+  console.log(`[Media] Read text file ${media.mediaId}: ${text.length} chars`);
+  return {
+    kind: 'text',
+    data: text,
+    filename,
+    mimeType: mime,
+  };
+}

@@ -7,7 +7,10 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
-    "flow:onboarding:provision": "tsx src/scripts/provision-onboarding-flow.ts"
+    "flow:onboarding:provision": "tsx src/scripts/provision-onboarding-flow.ts",
+    "db:reset-user": "tsx src/scripts/reset-user-db.ts",
+    "chat:use-cases": "tsx src/scripts/run-chat-use-cases.ts",
+    "chat:happy-path": "tsx src/scripts/run-chat-use-cases.ts --happy-only"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",

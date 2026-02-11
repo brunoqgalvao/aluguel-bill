@@ -1,0 +1,184 @@
+import { Request, Response } from 'express';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { db } from '../db/index.js';
+import { clients, cobrancas, receivables, users } from '../db/schema.js';
+import { sendWhatsAppText } from '../services/zap-gateway.js';
+
+async function resolveUser(phone: string) {
+  const result = await db.select().from(users).where(eq(users.phone, phone)).limit(1);
+  return result[0] ?? null;
+}
+
+const createCobrancaSchema = z.object({
+  phone: z.string().min(1),
+  receivableId: z.string().uuid(),
+  type: z.enum(['reminder', 'pix_link']),
+});
+
+export async function handleCreateCobranca(req: Request, res: Response) {
+  try {
+    const body = createCobrancaSchema.parse(req.body);
+    const user = await resolveUser(body.phone);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+
+    // Fetch receivable + client
+    const rows = await db
+      .select({ receivable: receivables, clientName: clients.name, clientPhone: clients.phone })
+      .from(receivables)
+      .leftJoin(clients, eq(receivables.clientId, clients.id))
+      .where(and(eq(receivables.id, body.receivableId), eq(receivables.userId, user.id)))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return res.status(404).json({ success: false, error: 'Receivable not found' });
+
+    let pixPayload: string | null = null;
+    let sentAt: Date | null = null;
+    let status: 'pending' | 'sent' = 'pending';
+
+    if (body.type === 'reminder') {
+      if (!row.clientPhone) {
+        return res.status(400).json({ success: false, error: `Client "${row.clientName}" has no phone number` });
+      }
+      const amount = parseFloat(row.receivable.amount);
+      const formatted = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      const msg = `Oi ${row.clientName}! Lembrete: valor de ${formatted} referente a "${row.receivable.description}" com vencimento em ${row.receivable.dueDate}.`;
+      await sendWhatsAppText(row.clientPhone, msg);
+      sentAt = new Date();
+      status = 'sent';
+    }
+
+    if (body.type === 'pix_link') {
+      if (!user.pixKey) {
+        return res.status(400).json({ success: false, error: 'User has no PIX key configured' });
+      }
+      pixPayload = `PIX:${user.pixKey}|VALOR:${row.receivable.amount}|DESC:${row.receivable.description}`;
+      sentAt = new Date();
+      status = 'sent';
+    }
+
+    const [created] = await db.insert(cobrancas).values({
+      userId: user.id,
+      receivableId: body.receivableId,
+      type: body.type,
+      status,
+      sentAt,
+      pixPayload,
+    }).returning();
+
+    res.json({ success: true, data: { ...created, clientName: row.clientName } });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    console.error('Create cobranca error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+export async function handleListCobrancas(req: Request, res: Response) {
+  try {
+    const phone = req.query.phone as string;
+    if (!phone) return res.status(400).json({ success: false, error: 'phone query param required' });
+
+    const user = await resolveUser(phone);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+
+    const conditions = [eq(cobrancas.userId, user.id)];
+    if (req.query.receivableId) conditions.push(eq(cobrancas.receivableId, req.query.receivableId as string));
+    if (req.query.status) conditions.push(eq(cobrancas.status, req.query.status as any));
+
+    const result = await db
+      .select({
+        id: cobrancas.id,
+        type: cobrancas.type,
+        status: cobrancas.status,
+        sentAt: cobrancas.sentAt,
+        pixPayload: cobrancas.pixPayload,
+        receivableDescription: receivables.description,
+        receivableAmount: receivables.amount,
+        clientName: clients.name,
+        createdAt: cobrancas.createdAt,
+      })
+      .from(cobrancas)
+      .leftJoin(receivables, eq(cobrancas.receivableId, receivables.id))
+      .leftJoin(clients, eq(receivables.clientId, clients.id))
+      .where(and(...conditions))
+      .orderBy(cobrancas.createdAt);
+
+    res.json({ success: true, data: result });
+  } catch (error) {
+    console.error('List cobrancas error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+export async function handleGetCobranca(req: Request, res: Response) {
+  try {
+    const id = req.params.id as string;
+    const phone = req.query.phone as string;
+    if (!phone) return res.status(400).json({ success: false, error: 'phone query param required' });
+
+    const user = await resolveUser(phone);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+
+    const result = await db
+      .select({
+        id: cobrancas.id,
+        type: cobrancas.type,
+        status: cobrancas.status,
+        sentAt: cobrancas.sentAt,
+        pixPayload: cobrancas.pixPayload,
+        receivableDescription: receivables.description,
+        receivableAmount: receivables.amount,
+        clientName: clients.name,
+        createdAt: cobrancas.createdAt,
+      })
+      .from(cobrancas)
+      .leftJoin(receivables, eq(cobrancas.receivableId, receivables.id))
+      .leftJoin(clients, eq(receivables.clientId, clients.id))
+      .where(and(eq(cobrancas.id, id), eq(cobrancas.userId, user.id)))
+      .limit(1);
+
+    if (!result[0]) return res.status(404).json({ success: false, error: 'Cobranca not found' });
+    res.json({ success: true, data: result[0] });
+  } catch (error) {
+    console.error('Get cobranca error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+const updateCobrancaSchema = z.object({
+  phone: z.string().min(1),
+  status: z.enum(['pending', 'sent', 'paid', 'failed']).optional(),
+  notes: z.string().optional(),
+});
+
+export async function handleUpdateCobranca(req: Request, res: Response) {
+  try {
+    const id = req.params.id as string;
+    const body = updateCobrancaSchema.parse(req.body);
+    const user = await resolveUser(body.phone);
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+
+    const existing = await db.select().from(cobrancas)
+      .where(and(eq(cobrancas.id, id), eq(cobrancas.userId, user.id)))
+      .limit(1);
+    if (!existing[0]) return res.status(404).json({ success: false, error: 'Cobranca not found' });
+
+    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (body.status) updates.status = body.status;
+    if (body.notes !== undefined) updates.notes = body.notes;
+    if (body.status === 'paid') updates.paidAt = new Date();
+
+    const [updated] = await db.update(cobrancas).set(updates).where(eq(cobrancas.id, id)).returning();
+    res.json({ success: true, data: updated });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    console.error('Update cobranca error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}

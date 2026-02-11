@@ -112,7 +112,7 @@ function parseArgs(argv: string[]): Args {
     i += 1;
   }
 
-  const name = asString(args.name) || `CarCap Onboarding ${new Date().toISOString().slice(0, 10)}`;
+  const name = asString(args.name) || `Lev Onboarding ${new Date().toISOString().slice(0, 10)}`;
   const categoriesRaw = asString(args.categories) || 'SIGN_UP';
   const categories = categoriesRaw
     .split(',')
@@ -166,7 +166,7 @@ function printHelp() {
 
 Options:
   --flow-id <id>                Existing Flow ID (skip create, only upload/publish)
-  --name <text>                 Flow name (default: "CarCap Onboarding YYYY-MM-DD")
+  --name <text>                 Flow name (default: "Lev Onboarding YYYY-MM-DD")
   --categories <a,b,c>          Comma-separated categories (default: SIGN_UP)
   --flow-json <path>            Path to Flow JSON asset file
   --publish                     Publish flow after upload (requires --flow-json)

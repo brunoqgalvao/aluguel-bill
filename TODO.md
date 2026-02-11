@@ -42,8 +42,10 @@
 - [ ] Track delivery/read statuses for operational visibility
 - [ ] Add throughput controls for pair-rate / burst protection
 - [x] Configure multi-page WhatsApp Flow form with PIX confirmation step
+- [x] Refine WhatsApp Flow order: nome -> pix -> confirmacao pix -> selfie -> profissao -> objetivo -> concluir
 - [x] Add programmatic WhatsApp Flow provisioning CLI (create/upload/publish)
 - [ ] Resolve Meta Integrity requirements blocking Flow publish/send
+- [ ] Integrate DICT/PSP lookup for PIX key and show titular/banco in confirmation step
 
 ## 3. Backend - Chat & AI
 

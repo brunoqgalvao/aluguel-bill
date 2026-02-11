@@ -6,9 +6,12 @@ interface Client {
   phone: string;
 }
 
+type BroadcastListener = (phone: string, payload: Record<string, unknown>) => void;
+
 class WebSocketManager {
   private wss: WebSocketServer | null = null;
   private clients: Map<string, Set<WebSocket>> = new Map();
+  private listeners: Set<BroadcastListener> = new Set();
 
   initialize(server: Server) {
     this.wss = new WebSocketServer({ server });
@@ -47,7 +50,22 @@ class WebSocketManager {
     });
   }
 
-  broadcast(phone: string, message: any) {
+  onBroadcast(listener: BroadcastListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  broadcast(phone: string, message: Record<string, unknown>) {
+    this.listeners.forEach((listener) => {
+      try {
+        listener(phone, message);
+      } catch (error) {
+        console.error(`WebSocket broadcast listener failed for ${phone}:`, error);
+      }
+    });
+
     const phoneClients = this.clients.get(phone);
     if (!phoneClients) {
       return;

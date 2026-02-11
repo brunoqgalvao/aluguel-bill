@@ -1,4 +1,4 @@
-import { date, numeric, pgEnum, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { boolean, date, numeric, pgEnum, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 
 export const onboardingStateEnum = pgEnum('onboarding_state', [
   'needs_name',
@@ -77,6 +77,7 @@ export const clients = pgTable('clients', {
   email: varchar('email', { length: 255 }),
   cpfCnpj: varchar('cpf_cnpj', { length: 18 }),
   notes: text('notes'),
+  cobrancaOptOut: boolean('cobranca_opt_out').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

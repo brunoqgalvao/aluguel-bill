@@ -1,22 +1,39 @@
 import { Request, Response } from 'express';
+import { eq } from 'drizzle-orm';
+import { db } from '../db/index.js';
+import { clients } from '../db/schema.js';
 import {
   applyOnboardingFlowSubmission,
   processChatMessage,
   type ChatResult,
   type OnboardingFlowSubmission,
 } from '../services/chat.js';
-import { downloadWhatsAppMedia, transcribeAudio } from '../services/media.js';
+import {
+  hasOnboardingFlowPayload,
+} from '../services/chat/onboarding-flow.js';
+import {
+  ONBOARDING_COPY,
+  buildOnboardingFlowLaunchPayload,
+  buildOnboardingRetryFlowLaunchPayload,
+  getOnboardingInstruction,
+} from '../content/onboarding-copy.js';
+import {
+  downloadWhatsAppMedia,
+  transcribeAudio,
+  isParseableDocument,
+  parseDocument,
+  type DownloadedMedia,
+} from '../services/media.js';
 import { messageBatcher, type BatchEntry, type MessagePart, type ReadyBatch } from '../services/message-batcher.js';
 import {
-  sendWhatsAppListMessage,
   sendWhatsAppReaction,
+  sendWhatsAppTypingIndicator,
   sendWhatsAppText,
   sendWhatsAppMessage,
-  sendWhatsAppReplyButtons,
   sendWhatsAppFlowMessage,
 } from '../services/zap-gateway.js';
 
-type ParsedInboundKind = 'text' | 'button_reply' | 'list_reply' | 'flow_reply' | 'audio' | 'image';
+type ParsedInboundKind = 'text' | 'button_reply' | 'list_reply' | 'flow_reply' | 'audio' | 'image' | 'document';
 
 interface ParsedInboundMessage {
   kind: ParsedInboundKind;
@@ -28,6 +45,12 @@ interface ParsedInboundMessage {
   mediaId?: string;
   mimeType?: string;
   caption?: string;
+  /** For document messages */
+  filename?: string;
+  /** Inline media payload (mock mode) */
+  inlineMedia?: DownloadedMedia;
+  /** Optional transcription hint provided by mock clients */
+  mockTranscription?: string;
   /** For flow replies */
   flowSubmission?: OnboardingFlowSubmission;
 }
@@ -60,6 +83,11 @@ const ONBOARDING_WHATSAPP_FLOW_ID = process.env.ONBOARDING_WHATSAPP_FLOW_ID || '
 const ONBOARDING_WHATSAPP_FLOW_MODE = process.env.ONBOARDING_WHATSAPP_FLOW_MODE === 'draft'
   ? 'draft'
   : 'published';
+const FINANCIAL_WHATSAPP_FLOW_ID = process.env.FINANCIAL_WHATSAPP_FLOW_ID || ONBOARDING_WHATSAPP_FLOW_ID;
+const FINANCIAL_WHATSAPP_FLOW_MODE = process.env.FINANCIAL_WHATSAPP_FLOW_MODE === 'draft'
+  ? 'draft'
+  : 'published';
+const FINANCIAL_FLOW_AUTO_PROMPT = process.env.FINANCIAL_FLOW_AUTO_PROMPT === 'true';
 
 // --- Batch processor: wired up once, called by the batcher when debounce fires ---
 
@@ -70,19 +98,32 @@ messageBatcher.onBatchReady(async (batch: ReadyBatch) => {
   try {
     console.log(`[WhatsApp] Processing batch for ${phone} (${entries.length} entr${entries.length > 1 ? 'ies' : 'y'})`);
 
+    // Show typing indicator (marks message as read + shows "typing...")
+    const lastMsgId = messageIds[messageIds.length - 1];
+    await sendWhatsAppTypingIndicator(lastMsgId, phone);
+
     const parts = entries.map((e) => e.part);
-    const result = await processChatMessage(phone, parts);
+    const result = await processChatMessage(phone, parts, { channel: 'whatsapp' });
 
     // Clear all 👀 reactions
     for (const msgId of messageIds) {
       await sendWhatsAppReaction(phone, msgId, '');
     }
 
-    await sendWhatsAppMessage(phone, result.assistantMessage);
+    const shouldSendAssistantText =
+      result.meta.replyFlowState !== 'onboarding' || !ONBOARDING_WHATSAPP_FLOW_ID;
+
+    if (shouldSendAssistantText) {
+      await sendWhatsAppMessage(phone, result.assistantMessage);
+    }
 
     // Interactive prompts use the last entry's interactive info (most relevant)
     const lastEntry = entries[entries.length - 1];
     await sendOnboardingInteractivePrompts(
+      { phone, messageId: lastEntry.messageId, interactiveId: lastEntry.interactiveId },
+      result
+    );
+    await sendFinancialMutationFlowPrompt(
       { phone, messageId: lastEntry.messageId, interactiveId: lastEntry.interactiveId },
       result
     );
@@ -101,6 +142,43 @@ messageBatcher.onBatchReady(async (batch: ReadyBatch) => {
 });
 
 // --- Webhook handler ---
+
+export async function processIncomingWhatsAppMessages(incomingMessages: any[]): Promise<void> {
+  for (const msg of incomingMessages) {
+    const inbound = parseInboundMessage(msg);
+    if (!inbound) {
+      console.log(`[WhatsApp] Skipping unsupported message type: ${String(msg?.type)}`);
+      continue;
+    }
+
+    try {
+      // Check opt-out before anything else: client responding PARAR/STOP
+      if (inbound.kind === 'text' && isOptOutRequest(inbound.text)) {
+        const handled = await handleClientOptOut(inbound.phone);
+        if (handled) continue;
+      }
+
+      if (inbound.kind === 'flow_reply' && inbound.flowSubmission) {
+        await handleFlowReply(inbound);
+        continue;
+      }
+
+      // React with 👀 immediately to acknowledge receipt
+      await sendWhatsAppReaction(inbound.phone, inbound.messageId, '👀');
+
+      // Build the message part (download + transcribe media if needed)
+      const batchEntry = await buildBatchEntry(inbound);
+      if (!batchEntry) continue;
+
+      // Feed into batcher — it will debounce and process when quiet
+      messageBatcher.add(inbound.phone, batchEntry);
+    } catch (err) {
+      console.error(`[WhatsApp] Error preparing message from ${inbound.phone}:`, err);
+      await sendWhatsAppReaction(inbound.phone, inbound.messageId, '');
+      await sendWhatsAppText(inbound.phone, 'Desculpe, tive um problema processando sua mensagem. Tente novamente em instantes.');
+    }
+  }
+}
 
 export async function handleWhatsAppWebhook(req: Request, res: Response) {
   try {
@@ -132,34 +210,7 @@ export async function handleWhatsAppWebhook(req: Request, res: Response) {
     res.status(200).json({ success: true, type: 'message_received' });
 
     // Process messages asynchronously (after responding to webhook)
-    for (const msg of incomingMessages) {
-      const inbound = parseInboundMessage(msg);
-      if (!inbound) {
-        console.log(`[WhatsApp] Skipping unsupported message type: ${String(msg?.type)}`);
-        continue;
-      }
-
-      try {
-        if (inbound.kind === 'flow_reply' && inbound.flowSubmission) {
-          await handleFlowReply(inbound);
-          continue;
-        }
-
-        // React with 👀 immediately to acknowledge receipt
-        await sendWhatsAppReaction(inbound.phone, inbound.messageId, '👀');
-
-        // Build the message part (download + transcribe media if needed)
-        const batchEntry = await buildBatchEntry(inbound);
-        if (!batchEntry) continue;
-
-        // Feed into batcher — it will debounce and process when quiet
-        messageBatcher.add(inbound.phone, batchEntry);
-      } catch (err) {
-        console.error(`[WhatsApp] Error preparing message from ${inbound.phone}:`, err);
-        await sendWhatsAppReaction(inbound.phone, inbound.messageId, '');
-        await sendWhatsAppText(inbound.phone, 'Desculpe, tive um problema processando sua mensagem. Tente novamente em instantes.');
-      }
-    }
+    void processIncomingWhatsAppMessages(incomingMessages);
   } catch (error) {
     console.error('[WhatsApp] Webhook handler error:', error);
     if (!res.headersSent) {
@@ -176,7 +227,7 @@ export function handleWhatsAppVerification(req: Request, res: Response) {
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
 
-  const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || 'carcap-verify';
+  const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || 'lev-verify';
 
   if (mode === 'subscribe' && token === VERIFY_TOKEN) {
     console.log('[WhatsApp] Webhook verification successful');
@@ -242,6 +293,11 @@ function parseInboundMessage(message: any): ParsedInboundMessage | null {
   }
 
   if (message.type === 'audio' && message.audio?.id) {
+    const inlineMedia = parseInlineMockMedia(
+      message.audio,
+      message.audio.id,
+      message.audio.mime_type || 'audio/ogg'
+    );
     return {
       kind: 'audio',
       phone,
@@ -249,10 +305,20 @@ function parseInboundMessage(message: any): ParsedInboundMessage | null {
       text: '',
       mediaId: message.audio.id,
       mimeType: message.audio.mime_type,
+      inlineMedia: inlineMedia ?? undefined,
+      mockTranscription:
+        typeof message.audio.mock_transcription === 'string'
+          ? message.audio.mock_transcription
+          : undefined,
     };
   }
 
   if (message.type === 'image' && message.image?.id) {
+    const inlineMedia = parseInlineMockMedia(
+      message.image,
+      message.image.id,
+      message.image.mime_type || 'image/jpeg'
+    );
     return {
       kind: 'image',
       phone,
@@ -261,7 +327,31 @@ function parseInboundMessage(message: any): ParsedInboundMessage | null {
       mediaId: message.image.id,
       mimeType: message.image.mime_type,
       caption: message.image.caption,
+      inlineMedia: inlineMedia ?? undefined,
     };
+  }
+
+  if (message.type === 'document' && message.document?.id) {
+    const docMime = message.document.mime_type || 'application/octet-stream';
+    if (isParseableDocument(docMime)) {
+      const inlineMedia = parseInlineMockMedia(
+        message.document,
+        message.document.id,
+        docMime
+      );
+      return {
+        kind: 'document',
+        phone,
+        messageId,
+        text: '',
+        mediaId: message.document.id,
+        mimeType: docMime,
+        filename: message.document.filename || 'document',
+        caption: message.document.caption,
+        inlineMedia: inlineMedia ?? undefined,
+      };
+    }
+    console.log(`[WhatsApp] Unsupported document MIME: ${docMime}, skipping`);
   }
 
   return null;
@@ -282,14 +372,27 @@ async function buildBatchEntry(inbound: ParsedInboundMessage): Promise<BatchEntr
     const text = normalizeInboundText(inbound);
     part = { type: 'text', text };
   } else if (inbound.kind === 'audio' && inbound.mediaId) {
-    console.log(`[WhatsApp] Downloading audio from ${inbound.phone}: mediaId=${inbound.mediaId}`);
-    const media = await downloadWhatsAppMedia(inbound.mediaId);
-    const transcription = await transcribeAudio(media);
+    const media = inbound.inlineMedia ?? await downloadWhatsAppMedia(inbound.mediaId);
+    let transcription = inbound.mockTranscription?.trim() || '';
+    if (!transcription) {
+      try {
+        transcription = await transcribeAudio(media);
+      } catch (error) {
+        if (!inbound.inlineMedia) {
+          throw error;
+        }
+        console.warn(`[WhatsApp] Audio transcription failed for inline mock media (${inbound.mediaId}):`, error);
+        transcription = '[audio sem transcricao]';
+      }
+    }
     part = { type: 'audio', media, transcription };
   } else if (inbound.kind === 'image' && inbound.mediaId) {
-    console.log(`[WhatsApp] Downloading image from ${inbound.phone}: mediaId=${inbound.mediaId}`);
-    const media = await downloadWhatsAppMedia(inbound.mediaId);
+    const media = inbound.inlineMedia ?? await downloadWhatsAppMedia(inbound.mediaId);
     part = { type: 'image', media, caption: inbound.caption };
+  } else if (inbound.kind === 'document' && inbound.mediaId) {
+    const media = inbound.inlineMedia ?? await downloadWhatsAppMedia(inbound.mediaId);
+    const doc = await parseDocument(media, inbound.filename || 'document');
+    part = { type: 'document', doc, caption: inbound.caption };
   } else {
     return null;
   }
@@ -310,6 +413,34 @@ function normalizeInboundText(inbound: ParsedInboundMessage): string {
   return mapped ?? inbound.text;
 }
 
+function parseInlineMockMedia(
+  mediaPayload: Record<string, unknown> | undefined,
+  mediaId: string,
+  fallbackMimeType: string,
+): DownloadedMedia | null {
+  const encoded = typeof mediaPayload?.mock_base64 === 'string'
+    ? mediaPayload.mock_base64.trim()
+    : '';
+  if (!encoded) {
+    return null;
+  }
+
+  const buffer = Buffer.from(encoded, 'base64');
+  if (buffer.length === 0) {
+    return null;
+  }
+
+  const mimeType = typeof mediaPayload?.mime_type === 'string' && mediaPayload.mime_type.trim().length > 0
+    ? mediaPayload.mime_type
+    : fallbackMimeType;
+
+  return {
+    buffer,
+    mimeType,
+    mediaId,
+  };
+}
+
 function parseFlowSubmission(responseJson: unknown): OnboardingFlowSubmission | null {
   let payload: Record<string, unknown> | null = null;
 
@@ -327,16 +458,43 @@ function parseFlowSubmission(responseJson: unknown): OnboardingFlowSubmission | 
     return null;
   }
 
-  const rawName = firstString(payload, ['name', 'full_name']);
-  const rawPix = firstString(payload, ['pix_key', 'pix', 'chave_pix']);
-  const rawProfession = firstString(payload, ['profession', 'profissao', 'occupation']);
-  const rawConfirmOwnership = firstString(payload, [
-    'confirm_ownership',
-    'confirmOwnership',
-    'ownership_confirmation',
-  ]);
+  const rawName =
+    firstString(payload, ['name', 'full_name']) ??
+    firstStringLoose(payload, ['full_name', 'fullname']);
+  const rawPix =
+    firstString(payload, ['pix_key', 'pix', 'chave_pix']) ??
+    firstStringLoose(payload, ['pix_key', 'chave_pix', 'pixkey']);
+  const rawProfession =
+    firstString(payload, ['profession', 'profissao', 'occupation']) ??
+    firstStringLoose(payload, ['profession', 'profissao', 'occupation']);
+  const rawObjective =
+    firstString(payload, ['objective', 'goal', 'app_goal', 'objective_with_app']) ??
+    firstStringLoose(payload, ['objective_with_app', 'objective', 'app_goal', 'goal']);
+  const rawSelfieToken =
+    firstString(payload, ['selfie_token', 'selfie_photo', 'selfie', 'selfie_media_id']) ??
+    firstStringLoose(payload, ['selfie_token', 'selfie_photo', 'selfie_media_id']);
+  const rawSelfieConfirmed =
+    firstString(payload, ['selfie_confirmed', 'confirm_selfie']) ??
+    firstStringLoose(payload, ['selfie_confirmed', 'confirm_selfie']) ??
+    ((firstBoolean(payload, ['selfie_confirmed', 'confirm_selfie']) ||
+      firstBooleanLoose(payload, ['selfie_confirmed', 'confirm_selfie']))
+      ? 'sim'
+      : null);
+  const rawPixConfirmed =
+    firstString(payload, ['pix_confirmed', 'confirm_pix']) ??
+    firstStringLoose(payload, ['pix_confirmed', 'confirm_pix']) ??
+    ((firstBoolean(payload, ['pix_confirmed', 'confirm_pix']) ||
+      firstBooleanLoose(payload, ['pix_confirmed', 'confirm_pix']))
+      ? 'sim'
+      : null);
+  const rawConfirmOwnership =
+    firstString(payload, ['confirm_ownership', 'confirmOwnership', 'ownership_confirmation']) ??
+    firstStringLoose(payload, ['confirm_ownership', 'confirmOwnership', 'ownership_confirmation']);
+  const rawFlowToken =
+    firstString(payload, ['flow_token', 'flowToken']) ??
+    firstStringLoose(payload, ['flow_token', 'flowToken']);
 
-  if (!rawName && !rawPix && !rawProfession && !rawConfirmOwnership) {
+  if (!rawName && !rawPix && !rawProfession && !rawObjective && !rawSelfieToken && !rawSelfieConfirmed && !rawPixConfirmed && !rawConfirmOwnership && !rawFlowToken) {
     return null;
   }
 
@@ -344,17 +502,248 @@ function parseFlowSubmission(responseJson: unknown): OnboardingFlowSubmission | 
     ...(rawName ? { name: rawName } : {}),
     ...(rawPix ? { pixKey: rawPix } : {}),
     ...(rawProfession ? { profession: rawProfession } : {}),
+    ...(rawObjective ? { objective: rawObjective } : {}),
+    ...(rawSelfieToken ? { selfieToken: rawSelfieToken } : {}),
+    ...(rawSelfieConfirmed ? { selfieConfirmed: rawSelfieConfirmed } : {}),
+    ...(rawPixConfirmed ? { pixConfirmed: rawPixConfirmed } : {}),
     ...(rawConfirmOwnership ? { confirmOwnership: rawConfirmOwnership } : {}),
+    ...(rawFlowToken ? { flowToken: rawFlowToken } : {}),
   };
 }
 
 function firstString(payload: Record<string, unknown>, keys: string[]): string | null {
   for (const key of keys) {
-    const value = payload[key];
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
+    for (const value of findValuesForKey(payload, key)) {
+      const normalized = toStringValue(value);
+      if (normalized) {
+        return normalized;
+      }
     }
   }
+
+  return null;
+}
+
+function firstBoolean(payload: Record<string, unknown>, keys: string[]): boolean {
+  for (const key of keys) {
+    for (const value of findValuesForKey(payload, key)) {
+      const normalized = toBooleanValue(value);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+  }
+
+  return false;
+}
+
+function firstStringLoose(payload: Record<string, unknown>, keyHints: string[]): string | null {
+  for (const hint of keyHints) {
+    for (const value of findValuesForKeyLike(payload, (key) => keyMatchesHint(key, hint))) {
+      const normalized = toStringValue(value);
+      if (normalized) {
+        return normalized;
+      }
+    }
+  }
+
+  return null;
+}
+
+function firstBooleanLoose(payload: Record<string, unknown>, keyHints: string[]): boolean {
+  for (const hint of keyHints) {
+    for (const value of findValuesForKeyLike(payload, (key) => keyMatchesHint(key, hint))) {
+      const normalized = toBooleanValue(value);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+  }
+
+  return false;
+}
+
+function findValuesForKey(payload: unknown, targetKey: string): unknown[] {
+  const values: unknown[] = [];
+  const visited = new Set<object>();
+  const queue: unknown[] = [payload];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== 'object') {
+      continue;
+    }
+
+    const obj = current as Record<string, unknown>;
+    if (visited.has(obj)) {
+      continue;
+    }
+    visited.add(obj);
+
+    if (Object.prototype.hasOwnProperty.call(obj, targetKey)) {
+      values.push(obj[targetKey]);
+    }
+
+    for (const nested of Object.values(obj)) {
+      if (nested && typeof nested === 'object') {
+        queue.push(nested);
+      }
+    }
+  }
+
+  return values;
+}
+
+function findValuesForKeyLike(
+  payload: unknown,
+  matcher: (key: string) => boolean
+): unknown[] {
+  const values: unknown[] = [];
+  const visited = new Set<object>();
+  const queue: unknown[] = [payload];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== 'object') {
+      continue;
+    }
+
+    const obj = current as Record<string, unknown>;
+    if (visited.has(obj)) {
+      continue;
+    }
+    visited.add(obj);
+
+    for (const [key, value] of Object.entries(obj)) {
+      if (matcher(key)) {
+        values.push(value);
+      }
+
+      if (value && typeof value === 'object') {
+        queue.push(value);
+      }
+    }
+  }
+
+  return values;
+}
+
+function keyMatchesHint(key: string, hint: string): boolean {
+  const normalizedKey = normalizeLooseKey(key);
+  const normalizedHint = normalizeLooseKey(hint);
+  if (!normalizedHint) {
+    return false;
+  }
+
+  return (
+    normalizedKey === normalizedHint ||
+    normalizedKey.endsWith(normalizedHint) ||
+    normalizedKey.includes(normalizedHint)
+  );
+}
+
+function normalizeLooseKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function toStringValue(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        return toStringValue(JSON.parse(trimmed));
+      } catch {
+        return trimmed;
+      }
+    }
+
+    return trimmed;
+  }
+
+  if (typeof value === 'number') {
+    return String(value);
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const normalized = toStringValue(item);
+      if (normalized) {
+        return normalized;
+      }
+    }
+    return null;
+  }
+
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const candidateKeys = ['id', 'media_id', 'mediaId', 'token', 'file_id', 'fileId', 'value', 'uri', 'url'];
+    for (const key of candidateKeys) {
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        const normalized = toStringValue(obj[key]);
+        if (normalized) {
+          return normalized;
+        }
+      }
+    }
+
+    for (const nested of Object.values(obj)) {
+      const normalized = toStringValue(nested);
+      if (normalized) {
+        return normalized;
+      }
+    }
+  }
+
+  return null;
+}
+
+function toBooleanValue(value: unknown): boolean | null {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'number') {
+    if (value === 1) {
+      return true;
+    }
+    if (value === 0) {
+      return false;
+    }
+  }
+
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true' || normalized === 'sim' || normalized === 'yes' || normalized === '1') {
+      return true;
+    }
+    if (normalized === 'false' || normalized === 'nao' || normalized === 'não' || normalized === 'no' || normalized === '0') {
+      return false;
+    }
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const normalized = toBooleanValue(item);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+  }
+
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    for (const nested of Object.values(obj)) {
+      const normalized = toBooleanValue(nested);
+      if (normalized !== null) {
+        return normalized;
+      }
+    }
+  }
+
   return null;
 }
 
@@ -363,71 +752,35 @@ async function handleFlowReply(inbound: ParsedInboundMessage): Promise<void> {
     return;
   }
 
-  await sendWhatsAppReaction(inbound.phone, inbound.messageId, '👀');
-  const result = await applyOnboardingFlowSubmission(inbound.phone, inbound.flowSubmission);
-  await sendWhatsAppReaction(inbound.phone, inbound.messageId, '');
-
-  if (result.rejectedByOwnership) {
-    await sendWhatsAppText(
-      inbound.phone,
-      'Sem problemas. Vamos corrigir os dados da sua chave PIX. Abra o formulario novamente e preencha os dados certos.'
-    );
-
+  const hasPayload = hasOnboardingFlowPayload(inbound.flowSubmission);
+  if (!hasPayload) {
+    await sendWhatsAppText(inbound.phone, ONBOARDING_COPY.failure);
     if (ONBOARDING_WHATSAPP_FLOW_ID) {
-      await sendWhatsAppFlowMessage(inbound.phone, {
+      await sendOnboardingFlowMessageWithModeFallback(inbound.phone, {
         flowId: ONBOARDING_WHATSAPP_FLOW_ID,
-        flowToken: `carcap-retry-${inbound.phone}-${Date.now()}`,
-        ctaText: 'Corrigir dados PIX',
-        bodyText: 'Revise seus dados e confirme novamente.',
-        footerText: 'CarCap onboarding',
-        headerText: 'Corrigir Cadastro',
-        mode: ONBOARDING_WHATSAPP_FLOW_MODE,
+        ...buildOnboardingRetryFlowLaunchPayload(inbound.phone),
       });
     }
     return;
   }
 
+  await sendWhatsAppReaction(inbound.phone, inbound.messageId, '👀');
+  await sendWhatsAppTypingIndicator(inbound.messageId, inbound.phone);
+  const result = await applyOnboardingFlowSubmission(inbound.phone, inbound.flowSubmission);
+  await sendWhatsAppReaction(inbound.phone, inbound.messageId, '');
+
   if (result.completed) {
-    await sendWhatsAppText(
-      inbound.phone,
-      'Cadastro concluido com sucesso. Seu assistente financeiro CarCap ja esta pronto para uso.'
-    );
+    await sendWhatsAppText(inbound.phone, ONBOARDING_COPY.success);
     return;
   }
 
-  if (result.onboardingState === 'needs_pix_key') {
-    await sendWhatsAppText(inbound.phone, 'Recebi seu nome. Agora me envie sua chave PIX para receber cobrancas.');
-    return;
+  await sendWhatsAppText(inbound.phone, ONBOARDING_COPY.failure);
+  if (ONBOARDING_WHATSAPP_FLOW_ID) {
+    await sendOnboardingFlowMessageWithModeFallback(inbound.phone, {
+      flowId: ONBOARDING_WHATSAPP_FLOW_ID,
+      ...buildOnboardingRetryFlowLaunchPayload(inbound.phone),
+    });
   }
-
-  if (result.onboardingState === 'needs_profession') {
-    await sendWhatsAppText(inbound.phone, 'Perfeito. Falta sua profissao para concluir o cadastro.');
-    await sendWhatsAppListMessage(
-      inbound.phone,
-      'Qual opcao descreve melhor sua profissao?',
-      'Escolher profissao',
-      [
-        {
-          title: 'Profissao',
-          rows: [
-            { id: ACTION_IDS.PROFESSION_AUTONOMO, title: 'Autonomo' },
-            { id: ACTION_IDS.PROFESSION_CLT, title: 'CLT' },
-            { id: ACTION_IDS.PROFESSION_MEI, title: 'MEI' },
-            { id: ACTION_IDS.PROFESSION_LIBERAL, title: 'Profissional liberal' },
-            { id: ACTION_IDS.PROFESSION_EMPREENDEDOR, title: 'Empreendedor' },
-            { id: ACTION_IDS.PROFESSION_OUTRO, title: 'Outro' },
-          ],
-        },
-      ],
-      'CarCap onboarding'
-    );
-    return;
-  }
-
-  await sendWhatsAppText(
-    inbound.phone,
-    'Nao consegui completar seu cadastro com esses dados. Tente novamente preenchendo todos os campos.'
-  );
 }
 
 // --- Onboarding interactive prompts ---
@@ -446,84 +799,158 @@ async function sendOnboardingInteractivePrompts(
     return;
   }
 
-  const state = result.meta.onboardingState;
-
-  if (state === 'needs_name') {
-    if (ctx.interactiveId === ACTION_IDS.ONBOARDING_LEARN_MORE) {
-      await sendWhatsAppText(
-        ctx.phone,
-        'No CarCap voce organiza recebiveis, cobrancas e clientes direto no WhatsApp. Quando quiser, e so continuar seu cadastro.'
-      );
-      await sendWhatsAppReplyButtons(
-        ctx.phone,
-        'Quer seguir com o cadastro agora?',
-        [
-          { id: ACTION_IDS.ONBOARDING_CONTINUE, title: 'Continuar cadastro' },
-          { id: ACTION_IDS.ONBOARDING_START_SIGNUP, title: 'Cadastrar gratis' },
-        ],
-        'CarCap onboarding'
-      );
-      return;
-    }
-
-    if (
-      ctx.interactiveId === ACTION_IDS.ONBOARDING_START_SIGNUP ||
-      ctx.interactiveId === ACTION_IDS.ONBOARDING_CONTINUE
-    ) {
-      await sendWhatsAppText(ctx.phone, 'Perfeito. Qual e o seu nome completo?');
-      return;
-    }
-
-    if (!result.meta.onboardingAdvanced) {
-      if (ONBOARDING_WHATSAPP_FLOW_ID) {
-        const sent = await sendWhatsAppFlowMessage(ctx.phone, {
-          flowId: ONBOARDING_WHATSAPP_FLOW_ID,
-          flowToken: `carcap-${ctx.phone}-${Date.now()}`,
-          ctaText: 'Iniciar cadastro',
-          bodyText: 'Complete seu cadastro em um formulario rapido.',
-          footerText: 'CarCap onboarding',
-          headerText: 'Iniciar Cadastro Gratis',
-          mode: ONBOARDING_WHATSAPP_FLOW_MODE,
-        });
-        if (sent) {
-          return;
-        }
-      }
-
-      await sendWhatsAppReplyButtons(
-        ctx.phone,
-        'Por onde quer comecar?',
-        [
-          { id: ACTION_IDS.ONBOARDING_START_SIGNUP, title: 'Cadastrar gratis' },
-          { id: ACTION_IDS.ONBOARDING_LEARN_MORE, title: 'Quero saber mais' },
-        ],
-        'CarCap onboarding'
-      );
-    }
+  if (!ONBOARDING_WHATSAPP_FLOW_ID) {
     return;
   }
 
-  if (state === 'needs_profession') {
-    if (result.meta.onboardingStateBefore !== 'needs_profession') {
-      await sendWhatsAppListMessage(
-        ctx.phone,
-        'Qual opcao descreve melhor sua profissao?',
-        'Escolher profissao',
-        [
-          {
-            title: 'Profissao',
-            rows: [
-              { id: ACTION_IDS.PROFESSION_AUTONOMO, title: 'Autonomo' },
-              { id: ACTION_IDS.PROFESSION_CLT, title: 'CLT' },
-              { id: ACTION_IDS.PROFESSION_MEI, title: 'MEI' },
-              { id: ACTION_IDS.PROFESSION_LIBERAL, title: 'Profissional liberal' },
-              { id: ACTION_IDS.PROFESSION_EMPREENDEDOR, title: 'Empreendedor' },
-              { id: ACTION_IDS.PROFESSION_OUTRO, title: 'Outro' },
-            ],
-          },
-        ],
-        'CarCap onboarding'
-      );
-    }
+  if (ctx.interactiveId === ACTION_IDS.ONBOARDING_LEARN_MORE) {
+    await sendWhatsAppText(ctx.phone, ONBOARDING_COPY.learnMore);
   }
+
+  const shouldSendFlow =
+    !ctx.interactiveId ||
+    ctx.interactiveId === ACTION_IDS.ONBOARDING_START_SIGNUP ||
+    ctx.interactiveId === ACTION_IDS.ONBOARDING_CONTINUE ||
+    ctx.interactiveId === ACTION_IDS.ONBOARDING_LEARN_MORE;
+
+  if (!shouldSendFlow) {
+    return;
+  }
+
+  const onboardingInstruction = getOnboardingInstruction(result.meta.isNewUser);
+
+  await sendWhatsAppText(
+    ctx.phone,
+    onboardingInstruction
+  );
+
+  await sendOnboardingFlowMessageWithModeFallback(ctx.phone, {
+    flowId: ONBOARDING_WHATSAPP_FLOW_ID,
+    ...buildOnboardingFlowLaunchPayload(ctx.phone),
+  });
+}
+
+async function sendFinancialMutationFlowPrompt(
+  ctx: BatchContext,
+  result: ChatResult
+): Promise<void> {
+  if (result.meta.flowState !== 'financial_assistant') {
+    return;
+  }
+
+  if (!FINANCIAL_FLOW_AUTO_PROMPT) {
+    return;
+  }
+
+  if (!result.meta.shouldLaunchFinancialFlow) {
+    return;
+  }
+
+  if (!FINANCIAL_WHATSAPP_FLOW_ID) {
+    return;
+  }
+
+  await sendFinancialFlowMessageWithModeFallback(ctx.phone, {
+    flowId: FINANCIAL_WHATSAPP_FLOW_ID,
+    flowToken: `lev-financial-${ctx.phone}-${Date.now()}`,
+    ctaText: 'Preencher no fluxo',
+    bodyText: 'Para confirmar os dados com seguranca, vamos usar o formulario nativo do WhatsApp.',
+    footerText: 'Lev operacoes',
+    headerText: 'Confirmar Operacao',
+  });
+}
+
+type FlowLaunchInput = {
+  flowId: string;
+  flowToken: string;
+  ctaText: string;
+  bodyText: string;
+  footerText?: string;
+  headerText?: string;
+};
+
+async function sendOnboardingFlowMessageWithModeFallback(
+  to: string,
+  input: FlowLaunchInput
+): Promise<boolean> {
+  const sentPrimary = await sendWhatsAppFlowMessage(to, {
+    ...input,
+    mode: ONBOARDING_WHATSAPP_FLOW_MODE,
+  });
+
+  if (sentPrimary) {
+    return true;
+  }
+
+  if (ONBOARDING_WHATSAPP_FLOW_MODE !== 'published') {
+    return false;
+  }
+
+  console.log('[WhatsApp] Published flow launch failed; retrying in draft mode');
+  return sendWhatsAppFlowMessage(to, {
+    ...input,
+    mode: 'draft',
+  });
+}
+
+// --- Opt-out handling ---
+
+const OPT_OUT_KEYWORDS = new Set(['parar', 'stop', 'cancelar cobrancas', 'cancelar cobranças']);
+
+function isOptOutRequest(text: string): boolean {
+  return OPT_OUT_KEYWORDS.has(text.trim().toLowerCase());
+}
+
+/**
+ * Check if the phone belongs to a known client (not a Lev user).
+ * If so, mark them as opted-out and confirm.
+ * Returns true if handled (caller should skip normal flow).
+ */
+async function handleClientOptOut(phone: string): Promise<boolean> {
+  const clientRows = await db
+    .select()
+    .from(clients)
+    .where(eq(clients.phone, phone));
+
+  if (clientRows.length === 0) {
+    return false; // Not a known client — continue normal flow
+  }
+
+  // Mark all client records with this phone as opted-out
+  await db
+    .update(clients)
+    .set({ cobrancaOptOut: true, updatedAt: new Date() })
+    .where(eq(clients.phone, phone));
+
+  await sendWhatsAppText(
+    phone,
+    'Cobrancas desativadas. Voce nao recebera mais lembretes de pagamento por aqui.'
+  );
+
+  console.log(`[WhatsApp] Client opt-out: ${phone} (${clientRows.length} record(s) updated)`);
+  return true;
+}
+
+async function sendFinancialFlowMessageWithModeFallback(
+  to: string,
+  input: FlowLaunchInput
+): Promise<boolean> {
+  const sentPrimary = await sendWhatsAppFlowMessage(to, {
+    ...input,
+    mode: FINANCIAL_WHATSAPP_FLOW_MODE,
+  });
+
+  if (sentPrimary) {
+    return true;
+  }
+
+  if (FINANCIAL_WHATSAPP_FLOW_MODE !== 'published') {
+    return false;
+  }
+
+  console.log('[WhatsApp] Published financial flow launch failed; retrying in draft mode');
+  return sendWhatsAppFlowMessage(to, {
+    ...input,
+    mode: 'draft',
+  });
 }

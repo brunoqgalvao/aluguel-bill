@@ -217,10 +217,10 @@ export async function handleSendOnboardingFlowPreview(req: Request, res: Respons
 
     const sent = await sendWhatsAppFlowMessage(phone, {
       flowId,
-      flowToken: `carcap-debug-${phone}-${Date.now()}`,
+      flowToken: `lev-debug-${phone}-${Date.now()}`,
       ctaText: 'Iniciar cadastro',
       bodyText: 'Complete seu cadastro em um formulario rapido.',
-      footerText: 'CarCap onboarding',
+      footerText: 'Lev onboarding',
       headerText: 'Iniciar Cadastro Gratis',
       mode,
     });

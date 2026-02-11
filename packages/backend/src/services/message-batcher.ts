@@ -10,14 +10,15 @@
  * 3. Timer fires (no new messages for DEBOUNCE_MS) → process the entire batch
  */
 
-import type { DownloadedMedia } from './media.js';
+import type { DownloadedMedia, ParsedDocument } from './media.js';
 
 const DEBOUNCE_MS = 2000; // 2 seconds of silence before processing
 
 export type MessagePart =
   | { type: 'text'; text: string }
   | { type: 'audio'; media: DownloadedMedia; transcription: string }
-  | { type: 'image'; media: DownloadedMedia; caption?: string };
+  | { type: 'image'; media: DownloadedMedia; caption?: string }
+  | { type: 'document'; doc: ParsedDocument; caption?: string };
 
 export interface BatchEntry {
   part: MessagePart;

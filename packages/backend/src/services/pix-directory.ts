@@ -81,7 +81,7 @@ function lookupWithMock(key: string): PixDirectoryLookupResult {
     status: 'found',
     provider: 'mock',
     key,
-    holderName: process.env.PIX_DIRECTORY_MOCK_HOLDER_NAME || 'Titular Mock CarCap',
+    holderName: process.env.PIX_DIRECTORY_MOCK_HOLDER_NAME || 'Titular Mock Lev',
     holderTaxId: process.env.PIX_DIRECTORY_MOCK_HOLDER_TAX_ID || '***123456**',
     pspName: process.env.PIX_DIRECTORY_MOCK_PSP_NAME || 'PSP Mock',
   };

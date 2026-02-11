@@ -1,10 +1,18 @@
 import Anthropic from '@anthropic-ai/sdk';
 
+export const FINANCIAL_MUTATION_TOOL_NAMES = new Set([
+  'create_client',
+  'update_client',
+  'create_receivable',
+  'update_receivable',
+  'create_cobranca',
+]);
+
 export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
   // --- Clients ---
   {
     name: 'create_client',
-    description: 'Cria um novo cliente. Use quando o usuario mencionar um cliente novo.',
+    description: 'Cria um novo cliente. Politica flow-first: prefira fluxo nativo; use direto apenas se usuario pedir explicitamente "sem flow" ou "faz direto".',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -37,11 +45,27 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
       required: ['client_id'],
     },
   },
+  {
+    name: 'update_client',
+    description: 'Atualiza dados de um cliente (telefone, email, CPF/CNPJ, nome, observacoes). Para identificar o cliente use client_id; se nao tiver, pode usar client_name. Se houver apenas 1 cliente cadastrado, e permitido omitir identificador.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        client_id: { type: 'string', description: 'UUID do cliente (opcional se client_name fornecido ou existir apenas 1 cliente)' },
+        client_name: { type: 'string', description: 'Nome do cliente para buscar (opcional)' },
+        name: { type: 'string', description: 'Novo nome do cliente (opcional)' },
+        phone: { type: 'string', description: 'Telefone do cliente (opcional)' },
+        email: { type: 'string', description: 'Email do cliente (opcional)' },
+        cpf_cnpj: { type: 'string', description: 'CPF ou CNPJ do cliente (opcional)' },
+        notes: { type: 'string', description: 'Observacoes (opcional)' },
+      },
+    },
+  },
 
   // --- Receivables ---
   {
     name: 'create_receivable',
-    description: 'Registra um novo recebivel (valor que um cliente deve ao usuario). Se client_id nao for fornecido mas client_name sim, o cliente sera criado automaticamente.',
+    description: 'Registra um novo recebivel (valor que um cliente deve ao usuario). Politica flow-first: prefira fluxo nativo; use direto apenas se usuario pedir explicitamente. Se client_id nao for fornecido mas client_name sim, o cliente sera criado automaticamente.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -68,7 +92,7 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'update_receivable',
-    description: 'Atualiza um recebivel. Use para marcar como pago, cancelar, ou alterar dados.',
+    description: 'Atualiza um recebivel. Politica flow-first: prefira fluxo nativo; use direto apenas se usuario pedir explicitamente. Use para marcar como pago, cancelar, ou alterar dados.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -85,7 +109,7 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
   // --- Cobrancas ---
   {
     name: 'create_cobranca',
-    description: 'Cria uma cobranca para um recebivel. Tipo "reminder" envia lembrete WhatsApp ao cliente. Tipo "pix_link" gera payload PIX.',
+    description: 'Cria uma cobranca para um recebivel. Politica flow-first: prefira fluxo nativo; use direto apenas se usuario pedir explicitamente. Tipo "reminder" envia lembrete WhatsApp ao cliente. Tipo "pix_link" gera payload PIX.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -107,3 +131,7 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
     },
   },
 ];
+
+export const FINANCIAL_READONLY_TOOLS: Anthropic.Tool[] = FINANCIAL_TOOLS.filter(
+  (tool) => !FINANCIAL_MUTATION_TOOL_NAMES.has(tool.name)
+);

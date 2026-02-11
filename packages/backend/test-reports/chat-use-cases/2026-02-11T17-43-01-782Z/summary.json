@@ -1,0 +1,47 @@
+{
+  "baseUrl": "http://127.0.0.1:3015",
+  "basePhone": "5511997000000",
+  "outputDir": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-11T17-43-01-782Z",
+  "passed": 4,
+  "total": 4,
+  "allPassed": true,
+  "happyPathTranscript": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-11T17-43-01-782Z/02-onboarding_happy_path.md",
+  "scenarios": [
+    {
+      "name": "onboarding_rejects_pix_as_name",
+      "phone": "5511997000001",
+      "passed": true,
+      "details": [
+        "PASS: onboarding rejected PIX-like input as name."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-11T17-43-01-782Z/01-onboarding_rejects_pix_as_name.md"
+    },
+    {
+      "name": "onboarding_happy_path",
+      "phone": "5511997000002",
+      "passed": true,
+      "details": [
+        "PASS: onboarding happy path reached financial assistant."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-11T17-43-01-782Z/02-onboarding_happy_path.md"
+    },
+    {
+      "name": "financial_direct_create_client",
+      "phone": "5511997000003",
+      "passed": true,
+      "details": [
+        "PASS: direct create client worked and persisted."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-11T17-43-01-782Z/03-financial_direct_create_client.md"
+    },
+    {
+      "name": "financial_intent_signals",
+      "phone": "5511997000004",
+      "passed": true,
+      "details": [
+        "PASS: mutation intent signal works for non-direct request."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-11T17-43-01-782Z/04-financial_intent_signals.md"
+    }
+  ]
+}

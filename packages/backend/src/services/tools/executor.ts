@@ -1,7 +1,7 @@
 import { and, eq, ilike } from 'drizzle-orm';
 import { db } from '../../db/index.js';
 import { clients, receivables, cobrancas, type User } from '../../db/schema.js';
-import { sendWhatsAppText } from '../zap-gateway.js';
+import { sendCobrancaTemplate } from '../zap-gateway.js';
 
 export interface ToolResult {
   success: boolean;
@@ -22,6 +22,8 @@ export async function executeTool(
         return await handleListClients(input, user);
       case 'get_client':
         return await handleGetClient(input, user);
+      case 'update_client':
+        return await handleUpdateClient(input, user);
       case 'create_receivable':
         return await handleCreateReceivable(input, user);
       case 'list_receivables':
@@ -87,6 +89,103 @@ async function handleGetClient(input: Record<string, unknown>, user: User): Prom
   }
 
   return { success: true, data: result[0] };
+}
+
+async function handleUpdateClient(input: Record<string, unknown>, user: User): Promise<ToolResult> {
+  const clientId = normalizeStringInput(input.client_id);
+  const clientName = normalizeStringInput(input.client_name);
+
+  let targetClient: typeof clients.$inferSelect | null = null;
+
+  if (clientId) {
+    const result = await db
+      .select()
+      .from(clients)
+      .where(and(eq(clients.id, clientId), eq(clients.userId, user.id)))
+      .limit(1);
+    targetClient = result[0] ?? null;
+  } else if (clientName) {
+    const matches = await db
+      .select()
+      .from(clients)
+      .where(and(eq(clients.userId, user.id), ilike(clients.name, `%${clientName}%`)))
+      .orderBy(clients.name)
+      .limit(5);
+
+    if (matches.length === 0) {
+      return { success: false, error: `Nenhum cliente encontrado para "${clientName}".` };
+    }
+
+    if (matches.length > 1) {
+      return {
+        success: false,
+        error: `Encontrei mais de um cliente com esse nome (${matches.map((c) => c.name).join(', ')}). Informe o nome completo ou client_id.`,
+      };
+    }
+
+    targetClient = matches[0];
+  } else {
+    const userClients = await db
+      .select()
+      .from(clients)
+      .where(eq(clients.userId, user.id))
+      .orderBy(clients.name)
+      .limit(2);
+
+    if (userClients.length === 0) {
+      return { success: false, error: 'Voce nao tem clientes cadastrados ainda.' };
+    }
+
+    if (userClients.length > 1) {
+      return { success: false, error: 'Informe qual cliente deseja atualizar (nome ou client_id).' };
+    }
+
+    targetClient = userClients[0];
+  }
+
+  if (!targetClient) {
+    return { success: false, error: 'Cliente nao encontrado.' };
+  }
+
+  const updates: Record<string, unknown> = { updatedAt: new Date() };
+  let hasChanges = false;
+
+  if (hasOwnInput(input, 'name')) {
+    const normalizedName = normalizeStringInput(input.name);
+    if (!normalizedName) {
+      return { success: false, error: 'Nome do cliente nao pode ficar vazio.' };
+    }
+    updates.name = normalizedName;
+    hasChanges = true;
+  }
+  if (hasOwnInput(input, 'phone')) {
+    updates.phone = normalizeNullableInput(input.phone);
+    hasChanges = true;
+  }
+  if (hasOwnInput(input, 'email')) {
+    updates.email = normalizeNullableInput(input.email);
+    hasChanges = true;
+  }
+  if (hasOwnInput(input, 'cpf_cnpj')) {
+    updates.cpfCnpj = normalizeNullableInput(input.cpf_cnpj);
+    hasChanges = true;
+  }
+  if (hasOwnInput(input, 'notes')) {
+    updates.notes = normalizeNullableInput(input.notes);
+    hasChanges = true;
+  }
+
+  if (!hasChanges) {
+    return { success: false, error: 'Nenhum campo para atualizar foi informado.' };
+  }
+
+  const [updated] = await db
+    .update(clients)
+    .set(updates)
+    .where(and(eq(clients.id, targetClient.id), eq(clients.userId, user.id)))
+    .returning();
+
+  return { success: true, data: updated };
 }
 
 // --- Receivable handlers ---
@@ -212,12 +311,13 @@ async function handleCreateCobranca(input: Record<string, unknown>, user: User):
   const receivableId = input.receivable_id as string;
   const type = input.type as 'reminder' | 'pix_link';
 
-  // Fetch receivable + client
+  // Fetch receivable + client (including opt-out status)
   const receivableRows = await db
     .select({
       receivable: receivables,
       clientName: clients.name,
       clientPhone: clients.phone,
+      clientOptOut: clients.cobrancaOptOut,
     })
     .from(receivables)
     .leftJoin(clients, eq(receivables.clientId, clients.id))
@@ -227,6 +327,11 @@ async function handleCreateCobranca(input: Record<string, unknown>, user: User):
   const row = receivableRows[0];
   if (!row) {
     return { success: false, error: 'Recebivel nao encontrado' };
+  }
+
+  // Check opt-out before sending anything
+  if (row.clientOptOut) {
+    return { success: false, error: `Cliente "${row.clientName}" optou por nao receber cobrancas (opt-out). Nao e possivel enviar.` };
   }
 
   let pixPayload: string | null = null;
@@ -240,9 +345,25 @@ async function handleCreateCobranca(input: Record<string, unknown>, user: User):
 
     const amount = parseFloat(row.receivable.amount);
     const formattedAmount = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-    const message = `Oi ${row.clientName}! Aqui e do CarCap, um lembrete: voce tem um valor de ${formattedAmount} referente a "${row.receivable.description}" com vencimento em ${row.receivable.dueDate}. Qualquer duvida, fale comigo!`;
+    const userName = user.name || 'seu credor';
 
-    await sendWhatsAppText(row.clientPhone, message);
+    // Format due date as DD/MM/YYYY
+    const [year, month, day] = row.receivable.dueDate.split('-');
+    const formattedDate = `${day}/${month}/${year}`;
+
+    const sent = await sendCobrancaTemplate(
+      row.clientPhone,
+      row.clientName ?? 'Cliente',
+      userName,
+      formattedAmount,
+      row.receivable.description,
+      formattedDate,
+    );
+
+    if (!sent) {
+      return { success: false, error: 'Falha ao enviar template de cobranca. Verifique se o template esta aprovado na Meta.' };
+    }
+
     sentAt = new Date();
     status = 'sent';
   }
@@ -308,4 +429,26 @@ async function handleListCobrancas(input: Record<string, unknown>, user: User): 
     .orderBy(cobrancas.createdAt);
 
   return { success: true, data: result };
+}
+
+function hasOwnInput(input: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(input, key);
+}
+
+function normalizeStringInput(value: unknown): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+    return null;
+  }
+
+  const trimmed = String(value).trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeNullableInput(value: unknown): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+    return null;
+  }
+
+  const trimmed = String(value).trim();
+  return trimmed.length > 0 ? trimmed : null;
 }

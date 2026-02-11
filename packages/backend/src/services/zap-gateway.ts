@@ -1,6 +1,9 @@
+import { wsManager } from '../ws.js';
+
 const ZAP_GATEWAY_URL = process.env.ZAP_GATEWAY_URL || 'https://zap-gateway-421768392012.us-central1.run.app';
 const ZAP_GATEWAY_API_KEY = process.env.ZAP_GATEWAY_API_KEY || '';
 const WHATSAPP_BUSINESS_NUMBER = process.env.WHATSAPP_BUSINESS_NUMBER || '';
+const MOCK_WHATSAPP_PHONE_PREFIX = process.env.MOCK_WHATSAPP_PHONE_PREFIX || 'mock:';
 
 /**
  * Send any WhatsApp message payload via Zap Gateway's /api/send endpoint.
@@ -33,11 +36,60 @@ async function sendViaZapGateway(payload: Record<string, unknown>): Promise<bool
   }
 }
 
+function isMockPhone(phone: string): boolean {
+  return phone.startsWith(MOCK_WHATSAPP_PHONE_PREFIX);
+}
+
+/**
+ * Mark a message as read and optionally show a typing indicator.
+ * Typing indicator lasts up to 25 seconds or until a reply is sent.
+ */
+export async function sendWhatsAppTypingIndicator(messageId: string, to?: string): Promise<void> {
+  if (to && isMockPhone(to)) {
+    wsManager.broadcast(to, {
+      type: 'typing',
+      active: true,
+      messageId,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
+  await sendViaZapGateway({
+    from: WHATSAPP_BUSINESS_NUMBER,
+    status: 'read',
+    message_id: messageId,
+    typing_indicator: { type: 'text' },
+  });
+}
+
+/**
+ * Mark a message as read (without typing indicator).
+ */
+export async function sendWhatsAppMarkRead(messageId: string): Promise<void> {
+  await sendViaZapGateway({
+    from: WHATSAPP_BUSINESS_NUMBER,
+    status: 'read',
+    message_id: messageId,
+  });
+}
+
 /**
  * Send a reaction emoji to a specific message.
  * Pass empty emoji to remove the reaction.
  */
 export async function sendWhatsAppReaction(to: string, messageId: string, emoji: string): Promise<void> {
+  if (isMockPhone(to)) {
+    wsManager.broadcast(to, {
+      type: 'reaction',
+      messageId,
+      emoji,
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
   await sendViaZapGateway({
     to,
     from: WHATSAPP_BUSINESS_NUMBER,
@@ -53,6 +105,22 @@ export async function sendWhatsAppReaction(to: string, messageId: string, emoji:
  * Send a plain text message.
  */
 export async function sendWhatsAppText(to: string, text: string): Promise<boolean> {
+  if (isMockPhone(to)) {
+    wsManager.broadcast(to, {
+      role: 'assistant',
+      content: text,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    wsManager.broadcast(to, {
+      type: 'typing',
+      active: false,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    return true;
+  }
+
   return sendViaZapGateway({
     to,
     from: WHATSAPP_BUSINESS_NUMBER,
@@ -65,6 +133,18 @@ export async function sendWhatsAppText(to: string, text: string): Promise<boolea
  * Backward-compatible alias used by existing code paths.
  */
 export async function sendWhatsAppMessage(to: string, text: string): Promise<boolean> {
+  if (isMockPhone(to)) {
+    // processChatMessage already broadcasts the primary assistant reply via WebSocket.
+    // Keep webhook and /api/chat behavior aligned by avoiding duplicate assistant bubbles.
+    wsManager.broadcast(to, {
+      type: 'typing',
+      active: false,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    return true;
+  }
+
   return sendWhatsAppText(to, text);
 }
 
@@ -79,6 +159,25 @@ export async function sendWhatsAppReplyButtons(
   buttons: ReplyButton[],
   footerText?: string
 ): Promise<boolean> {
+  if (isMockPhone(to)) {
+    wsManager.broadcast(to, {
+      type: 'interactive',
+      interactiveType: 'button',
+      bodyText,
+      footerText,
+      buttons: buttons.slice(0, 3),
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    wsManager.broadcast(to, {
+      type: 'typing',
+      active: false,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    return true;
+  }
+
   return sendViaZapGateway({
     to,
     from: WHATSAPP_BUSINESS_NUMBER,
@@ -118,6 +217,29 @@ export async function sendWhatsAppListMessage(
   sections: ListSection[],
   footerText?: string
 ): Promise<boolean> {
+  if (isMockPhone(to)) {
+    wsManager.broadcast(to, {
+      type: 'interactive',
+      interactiveType: 'list',
+      bodyText,
+      buttonText,
+      footerText,
+      sections: sections.slice(0, 10).map((section) => ({
+        title: section.title,
+        rows: section.rows.slice(0, 10),
+      })),
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    wsManager.broadcast(to, {
+      type: 'typing',
+      active: false,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    return true;
+  }
+
   return sendViaZapGateway({
     to,
     from: WHATSAPP_BUSINESS_NUMBER,
@@ -137,6 +259,82 @@ export async function sendWhatsAppListMessage(
   });
 }
 
+// --- Templates ---
+
+const COBRANCA_TEMPLATE_NAME = process.env.COBRANCA_TEMPLATE_NAME || 'cobranca_lembrete';
+
+interface TemplateParameter {
+  type: 'text';
+  text: string;
+}
+
+interface TemplateComponent {
+  type: 'body';
+  parameters: TemplateParameter[];
+}
+
+/**
+ * Send a template message (works outside the 24h window).
+ * Used for utility templates like billing reminders.
+ */
+export async function sendWhatsAppTemplate(
+  to: string,
+  templateName: string,
+  languageCode: string,
+  components: TemplateComponent[],
+): Promise<boolean> {
+  if (isMockPhone(to)) {
+    const previewText = `[template:${templateName}] ${components
+      .flatMap((component) => component.parameters)
+      .map((parameter) => parameter.text)
+      .join(' | ')}`;
+    wsManager.broadcast(to, {
+      role: 'assistant',
+      content: previewText,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    return true;
+  }
+
+  return sendViaZapGateway({
+    to,
+    from: WHATSAPP_BUSINESS_NUMBER,
+    type: 'template',
+    template: {
+      name: templateName,
+      language: { code: languageCode },
+      components,
+    },
+  });
+}
+
+/**
+ * Send the cobranca_lembrete utility template.
+ * Params: clientName, userName, formattedAmount, description, dueDate.
+ */
+export async function sendCobrancaTemplate(
+  to: string,
+  clientName: string,
+  userName: string,
+  formattedAmount: string,
+  description: string,
+  dueDate: string,
+): Promise<boolean> {
+  return sendWhatsAppTemplate(to, COBRANCA_TEMPLATE_NAME, 'pt_BR', [
+    {
+      type: 'body',
+      parameters: [
+        { type: 'text', text: clientName },
+        { type: 'text', text: userName },
+        { type: 'text', text: formattedAmount },
+        { type: 'text', text: description },
+        { type: 'text', text: dueDate },
+      ],
+    },
+  ]);
+}
+
 interface FlowLaunchOptions {
   flowId: string;
   flowToken: string;
@@ -151,6 +349,31 @@ export async function sendWhatsAppFlowMessage(
   to: string,
   options: FlowLaunchOptions
 ): Promise<boolean> {
+  if (isMockPhone(to)) {
+    wsManager.broadcast(to, {
+      type: 'interactive',
+      interactiveType: 'flow',
+      flow: {
+        flowId: options.flowId,
+        flowToken: options.flowToken,
+        ctaText: options.ctaText,
+        bodyText: options.bodyText,
+        footerText: options.footerText,
+        headerText: options.headerText,
+        mode: options.mode ?? 'published',
+      },
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    wsManager.broadcast(to, {
+      type: 'typing',
+      active: false,
+      source: 'mock',
+      timestamp: new Date().toISOString(),
+    });
+    return true;
+  }
+
   return sendViaZapGateway({
     to,
     from: WHATSAPP_BUSINESS_NUMBER,
