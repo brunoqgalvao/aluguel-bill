@@ -1,12 +1,16 @@
 import { Request, Response } from 'express';
-import { and, asc, count, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import {
   clients,
   cobrancas,
+  contracts,
+  payables,
+  contractStatusEnum,
   flowStateEnum,
   messages,
+  notifications,
   onboardingStateEnum,
   receivables,
   sessions,
@@ -15,6 +19,13 @@ import {
 
 const onboardingStateValues = onboardingStateEnum.enumValues;
 const flowStateValues = flowStateEnum.enumValues;
+const MOCK_WHATSAPP_PHONE_PREFIX = process.env.MOCK_WHATSAPP_PHONE_PREFIX || 'mock:';
+const mockPhonePattern = `${MOCK_WHATSAPP_PHONE_PREFIX}%`;
+const queryBooleanSchema = z
+  .union([z.boolean(), z.literal('true'), z.literal('false')])
+  .optional()
+  .transform((value) => value === true || value === 'true')
+  .default(false);
 
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).optional().default(200),
@@ -23,6 +34,11 @@ const listQuerySchema = z.object({
   sessionId: z.string().uuid().optional(),
   status: z.string().optional(),
   role: z.enum(['user', 'assistant']).optional(),
+  excludeMock: queryBooleanSchema,
+});
+
+const overviewQuerySchema = z.object({
+  excludeMock: queryBooleanSchema,
 });
 
 const updateUserSchema = z.object({
@@ -30,6 +46,8 @@ const updateUserSchema = z.object({
   name: z.string().min(1).nullable().optional(),
   pixKey: z.string().min(1).nullable().optional(),
   profession: z.string().min(1).nullable().optional(),
+  selfieToken: z.string().min(1).nullable().optional(),
+  selfieConfirmed: z.boolean().optional(),
   onboardingState: z.enum(onboardingStateValues).optional(),
   flowState: z.enum(flowStateValues).optional(),
 });
@@ -55,11 +73,34 @@ const updateClientSchema = z.object({
   cobrancaOptOut: z.boolean().optional(),
 });
 
+const createClientSchema = z.object({
+  userId: z.string().uuid(),
+  name: z.string().min(1),
+  phone: z.string().min(1).nullable().optional(),
+  email: z.string().email().nullable().optional(),
+  cpfCnpj: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  cobrancaOptOut: z.boolean().optional(),
+});
+
 const updateReceivableSchema = z.object({
   description: z.string().min(1).optional(),
   amount: z.number().positive().optional(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   status: z.enum(['pending', 'overdue', 'paid', 'cancelled']).optional(),
+  notificationPreference: z.enum(['manual_only', 'whatsapp_reminder', 'whatsapp_pix']).optional(),
+  notes: z.string().nullable().optional(),
+  paidAt: z.string().datetime().nullable().optional(),
+});
+
+const createReceivableSchema = z.object({
+  userId: z.string().uuid(),
+  clientId: z.string().uuid(),
+  description: z.string().min(1),
+  amount: z.number().positive(),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  status: z.enum(['pending', 'overdue', 'paid', 'cancelled']).optional(),
+  notificationPreference: z.enum(['manual_only', 'whatsapp_reminder', 'whatsapp_pix']).optional(),
   notes: z.string().nullable().optional(),
   paidAt: z.string().datetime().nullable().optional(),
 });
@@ -73,34 +114,127 @@ const updateCobrancaSchema = z.object({
   notes: z.string().nullable().optional(),
 });
 
+const createContractSchema = z.object({
+  userId: z.string().uuid(),
+  clientId: z.string().uuid().nullable().optional(),
+  title: z.string().min(1),
+  description: z.string().nullable().optional(),
+  amount: z.number().positive(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  status: z.enum(contractStatusEnum.enumValues).optional(),
+  notes: z.string().nullable().optional(),
+});
+
+const updateContractSchema = z.object({
+  clientId: z.string().uuid().nullable().optional(),
+  title: z.string().min(1).optional(),
+  description: z.string().nullable().optional(),
+  amount: z.number().positive().optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  status: z.enum(contractStatusEnum.enumValues).optional(),
+  notes: z.string().nullable().optional(),
+});
+
+const userDashboardQuerySchema = z.object({
+  sessionsLimit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  messagesLimit: z.coerce.number().int().min(1).max(300).optional().default(120),
+  excludeMock: queryBooleanSchema,
+});
+
+function excludeMockCondition(column: SQLWrapper, excludeMock: boolean) {
+  return excludeMock ? sql`${column} not like ${mockPhonePattern}` : undefined;
+}
+
+function isContractsTableMissingError(error: unknown): boolean {
+  const record = error as { code?: string; message?: string } | null;
+  return Boolean(record?.code === '42P01' && String(record?.message ?? '').toLowerCase().includes('contracts'));
+}
+
+function contractsTableUnavailableResponse(res: Response) {
+  return res.status(503).json({
+    success: false,
+    error: 'Contracts table is not available in the current database. Run migrations before using admin contract endpoints.',
+  });
+}
+
 export async function handleAdminOverview(req: Request, res: Response) {
   try {
+    const { excludeMock } = overviewQuerySchema.parse(req.query);
+
+    const contractsCountPromise = db
+      .select({ count: count() })
+      .from(contracts)
+      .leftJoin(users, eq(contracts.userId, users.id))
+      .where(excludeMockCondition(users.phone, excludeMock))
+      .catch((error) => {
+        if (isContractsTableMissingError(error)) {
+          return [{ count: 0 }];
+        }
+        throw error;
+      });
+
     const [
       usersCount,
       sessionsCount,
       messagesCount,
       clientsCount,
       receivablesCount,
+      payablesCount,
       cobrancasCount,
+      contractsCount,
       receivablesTotal,
       receivablesOpen,
     ] = await Promise.all([
-      db.select({ count: count() }).from(users),
-      db.select({ count: count() }).from(sessions),
-      db.select({ count: count() }).from(messages),
-      db.select({ count: count() }).from(clients),
-      db.select({ count: count() }).from(receivables),
-      db.select({ count: count() }).from(cobrancas),
+      db
+        .select({ count: count() })
+        .from(users)
+        .where(excludeMockCondition(users.phone, excludeMock)),
+      db
+        .select({ count: count() })
+        .from(sessions)
+        .leftJoin(users, eq(sessions.userId, users.id))
+        .where(excludeMockCondition(users.phone, excludeMock)),
+      db
+        .select({ count: count() })
+        .from(messages)
+        .where(excludeMockCondition(messages.phone, excludeMock)),
+      db
+        .select({ count: count() })
+        .from(clients)
+        .leftJoin(users, eq(clients.userId, users.id))
+        .where(excludeMockCondition(users.phone, excludeMock)),
+      db
+        .select({ count: count() })
+        .from(receivables)
+        .leftJoin(users, eq(receivables.userId, users.id))
+        .where(excludeMockCondition(users.phone, excludeMock)),
+      db
+        .select({ count: count() })
+        .from(payables)
+        .leftJoin(users, eq(payables.userId, users.id))
+        .where(excludeMockCondition(users.phone, excludeMock)),
+      db
+        .select({ count: count() })
+        .from(cobrancas)
+        .leftJoin(users, eq(cobrancas.userId, users.id))
+        .where(excludeMockCondition(users.phone, excludeMock)),
+      contractsCountPromise,
       db
         .select({
           amount: sql<string>`coalesce(sum(${receivables.amount}), 0)`,
         })
-        .from(receivables),
+        .from(receivables)
+        .leftJoin(users, eq(receivables.userId, users.id))
+        .where(excludeMockCondition(users.phone, excludeMock)),
       db
         .select({
           amount: sql<string>`coalesce(sum(case when ${receivables.status} in ('pending', 'overdue') then ${receivables.amount} else 0 end), 0)`,
         })
-        .from(receivables),
+        .from(receivables)
+        .leftJoin(users, eq(receivables.userId, users.id))
+        .where(excludeMockCondition(users.phone, excludeMock)),
     ]);
 
     res.json({
@@ -111,12 +245,17 @@ export async function handleAdminOverview(req: Request, res: Response) {
         messages: messagesCount[0]?.count ?? 0,
         clients: clientsCount[0]?.count ?? 0,
         receivables: receivablesCount[0]?.count ?? 0,
+        payables: payablesCount[0]?.count ?? 0,
         cobrancas: cobrancasCount[0]?.count ?? 0,
+        contracts: contractsCount[0]?.count ?? 0,
         receivablesAmountTotal: receivablesTotal[0]?.amount ?? '0',
         receivablesAmountOpen: receivablesOpen[0]?.amount ?? '0',
       },
     });
   } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
     console.error('Admin overview error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
@@ -124,14 +263,17 @@ export async function handleAdminOverview(req: Request, res: Response) {
 
 export async function handleAdminListUsers(req: Request, res: Response) {
   try {
-    const { limit, search } = listQuerySchema.parse(req.query);
+    const { limit, search, excludeMock } = listQuerySchema.parse(req.query);
     const data = await db
       .select()
       .from(users)
       .where(
-        search
-          ? or(ilike(users.phone, `%${search}%`), ilike(users.name, `%${search}%`))
-          : undefined
+        and(
+          excludeMockCondition(users.phone, excludeMock),
+          search
+            ? or(ilike(users.phone, `%${search}%`), ilike(users.name, `%${search}%`))
+            : undefined
+        )
       )
       .orderBy(desc(users.updatedAt))
       .limit(limit);
@@ -163,6 +305,8 @@ export async function handleAdminUpdateUser(req: Request, res: Response) {
     if (body.name !== undefined) updates.name = body.name;
     if (body.pixKey !== undefined) updates.pixKey = body.pixKey;
     if (body.profession !== undefined) updates.profession = body.profession;
+    if (body.selfieToken !== undefined) updates.selfieToken = body.selfieToken;
+    if (body.selfieConfirmed !== undefined) updates.selfieConfirmed = body.selfieConfirmed;
     if (body.onboardingState !== undefined) updates.onboardingState = body.onboardingState;
     if (body.flowState !== undefined) updates.flowState = body.flowState;
 
@@ -197,10 +341,13 @@ export async function handleAdminDeleteUser(req: Request, res: Response) {
     const receivableIds = receivableRows.map((row) => row.id);
 
     let deletedMessages = 0;
+    let deletedNotifications = 0;
     let deletedSessions = 0;
     let deletedCobrancas = 0;
     let deletedReceivables = 0;
+    let deletedPayables = 0;
     let deletedClients = 0;
+    let deletedContracts = 0;
 
     if (sessionIds.length > 0) {
       const removedMessages = await db
@@ -215,6 +362,12 @@ export async function handleAdminDeleteUser(req: Request, res: Response) {
       .where(eq(messages.phone, user.phone))
       .returning({ id: messages.id });
     deletedMessages += orphanMessages.length;
+
+    const removedNotifications = await db
+      .delete(notifications)
+      .where(eq(notifications.userId, userId))
+      .returning({ id: notifications.id });
+    deletedNotifications += removedNotifications.length;
 
     if (receivableIds.length > 0) {
       const removedCobrancas = await db
@@ -236,6 +389,24 @@ export async function handleAdminDeleteUser(req: Request, res: Response) {
       .returning({ id: receivables.id });
     deletedReceivables += removedReceivables.length;
 
+    const removedPayables = await db
+      .delete(payables)
+      .where(eq(payables.userId, userId))
+      .returning({ id: payables.id });
+    deletedPayables += removedPayables.length;
+
+    try {
+      const removedContracts = await db
+        .delete(contracts)
+        .where(eq(contracts.userId, userId))
+        .returning({ id: contracts.id });
+      deletedContracts += removedContracts.length;
+    } catch (error) {
+      if (!isContractsTableMissingError(error)) {
+        throw error;
+      }
+    }
+
     const removedClients = await db
       .delete(clients)
       .where(eq(clients.userId, userId))
@@ -254,10 +425,13 @@ export async function handleAdminDeleteUser(req: Request, res: Response) {
       success: true,
       data: {
         deletedMessages,
+        deletedNotifications,
         deletedSessions,
         deletedCobrancas,
         deletedReceivables,
+        deletedPayables,
         deletedClients,
+        deletedContracts,
       },
     });
   } catch (error) {
@@ -271,7 +445,7 @@ export async function handleAdminDeleteUser(req: Request, res: Response) {
 
 export async function handleAdminListSessions(req: Request, res: Response) {
   try {
-    const { limit, userId, status, search } = listQuerySchema.parse(req.query);
+    const { limit, userId, status, search, excludeMock } = listQuerySchema.parse(req.query);
 
     const data = await db
       .select({
@@ -292,6 +466,7 @@ export async function handleAdminListSessions(req: Request, res: Response) {
           status === 'active' || status === 'closed'
             ? eq(sessions.status, status)
             : undefined,
+          excludeMockCondition(users.phone, excludeMock),
           search
             ? or(ilike(users.phone, `%${search}%`), ilike(users.name, `%${search}%`))
             : undefined
@@ -326,6 +501,9 @@ export async function handleAdminUpdateSession(req: Request, res: Response) {
     if (body.lastMessageAt !== undefined) updates.lastMessageAt = new Date(body.lastMessageAt);
     if (body.status === 'closed' && body.endedAt === undefined) {
       updates.endedAt = new Date();
+    }
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, error: 'No session fields to update' });
     }
 
     const [updated] = await db
@@ -370,7 +548,7 @@ export async function handleAdminDeleteSession(req: Request, res: Response) {
 
 export async function handleAdminListMessages(req: Request, res: Response) {
   try {
-    const { limit, sessionId, role, search } = listQuerySchema.parse(req.query);
+    const { limit, sessionId, role, search, excludeMock } = listQuerySchema.parse(req.query);
 
     const data = await db
       .select({
@@ -391,6 +569,7 @@ export async function handleAdminListMessages(req: Request, res: Response) {
         and(
           sessionId ? eq(messages.sessionId, sessionId) : undefined,
           role ? eq(messages.role, role) : undefined,
+          excludeMockCondition(messages.phone, excludeMock),
           search
             ? or(ilike(messages.phone, `%${search}%`), ilike(messages.content, `%${search}%`))
             : undefined
@@ -423,6 +602,9 @@ export async function handleAdminUpdateMessage(req: Request, res: Response) {
     if (body.role !== undefined) updates.role = body.role;
     if (body.flowState !== undefined) updates.flowState = body.flowState;
     if (body.content !== undefined) updates.content = body.content;
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, error: 'No message fields to update' });
+    }
 
     const [updated] = await db
       .update(messages)
@@ -458,9 +640,40 @@ export async function handleAdminDeleteMessage(req: Request, res: Response) {
   }
 }
 
+export async function handleAdminCreateClient(req: Request, res: Response) {
+  try {
+    const body = createClientSchema.parse(req.body);
+    const user = await db.select().from(users).where(eq(users.id, body.userId)).limit(1);
+    if (!user[0]) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    const [created] = await db
+      .insert(clients)
+      .values({
+        userId: body.userId,
+        name: body.name,
+        phone: body.phone ?? null,
+        email: body.email ?? null,
+        cpfCnpj: body.cpfCnpj ?? null,
+        notes: body.notes ?? null,
+        cobrancaOptOut: body.cobrancaOptOut ?? false,
+      })
+      .returning();
+
+    res.json({ success: true, data: created });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    console.error('Admin create client error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
 export async function handleAdminListClients(req: Request, res: Response) {
   try {
-    const { limit, userId, search } = listQuerySchema.parse(req.query);
+    const { limit, userId, search, excludeMock } = listQuerySchema.parse(req.query);
 
     const data = await db
       .select({
@@ -482,6 +695,7 @@ export async function handleAdminListClients(req: Request, res: Response) {
       .where(
         and(
           userId ? eq(clients.userId, userId) : undefined,
+          excludeMockCondition(users.phone, excludeMock),
           search
             ? or(ilike(clients.name, `%${search}%`), ilike(users.phone, `%${search}%`))
             : undefined
@@ -548,7 +762,14 @@ export async function handleAdminDeleteClient(req: Request, res: Response) {
     const receivableIds = receivableRows.map((row) => row.id);
 
     let deletedCobrancas = 0;
+    let deletedNotifications = 0;
     if (receivableIds.length > 0) {
+      const removedNotifications = await db
+        .delete(notifications)
+        .where(inArray(notifications.receivableId, receivableIds))
+        .returning({ id: notifications.id });
+      deletedNotifications = removedNotifications.length;
+
       const removedCobrancas = await db
         .delete(cobrancas)
         .where(inArray(cobrancas.receivableId, receivableIds))
@@ -561,6 +782,23 @@ export async function handleAdminDeleteClient(req: Request, res: Response) {
       .where(eq(receivables.clientId, clientId))
       .returning({ id: receivables.id });
 
+    let detachedContracts = 0;
+    try {
+      const detached = await db
+        .update(contracts)
+        .set({
+          clientId: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(contracts.clientId, clientId))
+        .returning({ id: contracts.id });
+      detachedContracts = detached.length;
+    } catch (error) {
+      if (!isContractsTableMissingError(error)) {
+        throw error;
+      }
+    }
+
     await db.delete(clients).where(eq(clients.id, clientId));
 
     res.json({
@@ -568,6 +806,8 @@ export async function handleAdminDeleteClient(req: Request, res: Response) {
       data: {
         deletedReceivables: removedReceivables.length,
         deletedCobrancas,
+        deletedNotifications,
+        detachedContracts,
       },
     });
   } catch (error) {
@@ -579,9 +819,51 @@ export async function handleAdminDeleteClient(req: Request, res: Response) {
   }
 }
 
+export async function handleAdminCreateReceivable(req: Request, res: Response) {
+  try {
+    const body = createReceivableSchema.parse(req.body);
+    const user = await db.select().from(users).where(eq(users.id, body.userId)).limit(1);
+    if (!user[0]) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    const client = await db
+      .select()
+      .from(clients)
+      .where(and(eq(clients.id, body.clientId), eq(clients.userId, body.userId)))
+      .limit(1);
+    if (!client[0]) {
+      return res.status(400).json({ success: false, error: 'Client does not belong to user' });
+    }
+
+    const [created] = await db
+      .insert(receivables)
+      .values({
+        userId: body.userId,
+        clientId: body.clientId,
+        description: body.description,
+        amount: String(body.amount),
+        dueDate: body.dueDate,
+        status: body.status ?? 'pending',
+        notificationPreference: body.notificationPreference ?? 'manual_only',
+        notes: body.notes ?? null,
+        paidAt: body.paidAt ? new Date(body.paidAt) : null,
+      })
+      .returning();
+
+    res.json({ success: true, data: created });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    console.error('Admin create receivable error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
 export async function handleAdminListReceivables(req: Request, res: Response) {
   try {
-    const { limit, userId, status, search } = listQuerySchema.parse(req.query);
+    const { limit, userId, status, search, excludeMock } = listQuerySchema.parse(req.query);
 
     const data = await db
       .select({
@@ -592,6 +874,7 @@ export async function handleAdminListReceivables(req: Request, res: Response) {
         amount: receivables.amount,
         dueDate: receivables.dueDate,
         status: receivables.status,
+        notificationPreference: receivables.notificationPreference,
         paidAt: receivables.paidAt,
         notes: receivables.notes,
         createdAt: receivables.createdAt,
@@ -605,6 +888,7 @@ export async function handleAdminListReceivables(req: Request, res: Response) {
       .where(
         and(
           userId ? eq(receivables.userId, userId) : undefined,
+          excludeMockCondition(users.phone, excludeMock),
           status === 'pending' || status === 'overdue' || status === 'paid' || status === 'cancelled'
             ? eq(receivables.status, status)
             : undefined,
@@ -645,6 +929,7 @@ export async function handleAdminUpdateReceivable(req: Request, res: Response) {
     if (body.amount !== undefined) updates.amount = String(body.amount);
     if (body.dueDate !== undefined) updates.dueDate = body.dueDate;
     if (body.status !== undefined) updates.status = body.status;
+    if (body.notificationPreference !== undefined) updates.notificationPreference = body.notificationPreference;
     if (body.notes !== undefined) updates.notes = body.notes;
     if (body.paidAt !== undefined) updates.paidAt = body.paidAt ? new Date(body.paidAt) : null;
     if (body.status === 'paid' && body.paidAt === undefined) {
@@ -674,13 +959,23 @@ export async function handleAdminDeleteReceivable(req: Request, res: Response) {
       return res.status(404).json({ success: false, error: 'Receivable not found' });
     }
 
+    const removedNotifications = await db
+      .delete(notifications)
+      .where(eq(notifications.receivableId, receivableId))
+      .returning({ id: notifications.id });
     const removedCobrancas = await db
       .delete(cobrancas)
       .where(eq(cobrancas.receivableId, receivableId))
       .returning({ id: cobrancas.id });
     await db.delete(receivables).where(eq(receivables.id, receivableId));
 
-    res.json({ success: true, data: { deletedCobrancas: removedCobrancas.length } });
+    res.json({
+      success: true,
+      data: {
+        deletedCobrancas: removedCobrancas.length,
+        deletedNotifications: removedNotifications.length,
+      },
+    });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
@@ -692,7 +987,7 @@ export async function handleAdminDeleteReceivable(req: Request, res: Response) {
 
 export async function handleAdminListCobrancas(req: Request, res: Response) {
   try {
-    const { limit, userId, status, search } = listQuerySchema.parse(req.query);
+    const { limit, userId, status, search, excludeMock } = listQuerySchema.parse(req.query);
 
     const data = await db
       .select({
@@ -719,6 +1014,7 @@ export async function handleAdminListCobrancas(req: Request, res: Response) {
       .where(
         and(
           userId ? eq(cobrancas.userId, userId) : undefined,
+          excludeMockCondition(users.phone, excludeMock),
           status === 'pending' || status === 'sent' || status === 'paid' || status === 'failed'
             ? eq(cobrancas.status, status)
             : undefined,
@@ -788,6 +1084,7 @@ export async function handleAdminDeleteCobranca(req: Request, res: Response) {
       return res.status(404).json({ success: false, error: 'Cobranca not found' });
     }
 
+    await db.delete(notifications).where(eq(notifications.cobrancaId, cobrancaId));
     await db.delete(cobrancas).where(eq(cobrancas.id, cobrancaId));
     res.json({ success: true });
   } catch (error) {
@@ -795,6 +1092,360 @@ export async function handleAdminDeleteCobranca(req: Request, res: Response) {
       return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
     }
     console.error('Admin delete cobranca error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+export async function handleAdminListContracts(req: Request, res: Response) {
+  try {
+    const { limit, userId, status, search, excludeMock } = listQuerySchema.parse(req.query);
+
+    const data = await db
+      .select({
+        id: contracts.id,
+        userId: contracts.userId,
+        clientId: contracts.clientId,
+        title: contracts.title,
+        description: contracts.description,
+        amount: contracts.amount,
+        startDate: contracts.startDate,
+        endDate: contracts.endDate,
+        status: contracts.status,
+        notes: contracts.notes,
+        createdAt: contracts.createdAt,
+        updatedAt: contracts.updatedAt,
+        userPhone: users.phone,
+        userName: users.name,
+        clientName: clients.name,
+      })
+      .from(contracts)
+      .leftJoin(users, eq(contracts.userId, users.id))
+      .leftJoin(clients, eq(contracts.clientId, clients.id))
+      .where(
+        and(
+          userId ? eq(contracts.userId, userId) : undefined,
+          excludeMockCondition(users.phone, excludeMock),
+          status === 'draft' || status === 'active' || status === 'paused' || status === 'completed' || status === 'cancelled'
+            ? eq(contracts.status, status)
+            : undefined,
+          search
+            ? or(
+                ilike(contracts.title, `%${search}%`),
+                ilike(users.phone, `%${search}%`),
+                ilike(clients.name, `%${search}%`)
+              )
+            : undefined
+        )
+      )
+      .orderBy(desc(contracts.updatedAt))
+      .limit(limit);
+
+    res.json({ success: true, data });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    if (isContractsTableMissingError(error)) {
+      return res.json({ success: true, data: [] });
+    }
+    console.error('Admin list contracts error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+export async function handleAdminCreateContract(req: Request, res: Response) {
+  try {
+    const body = createContractSchema.parse(req.body);
+
+    const userRow = await db.select().from(users).where(eq(users.id, body.userId)).limit(1);
+    if (!userRow[0]) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    if (body.clientId) {
+      const clientRow = await db
+        .select()
+        .from(clients)
+        .where(and(eq(clients.id, body.clientId), eq(clients.userId, body.userId)))
+        .limit(1);
+      if (!clientRow[0]) {
+        return res.status(400).json({ success: false, error: 'Client does not belong to user' });
+      }
+    }
+
+    const [created] = await db
+      .insert(contracts)
+      .values({
+        userId: body.userId,
+        clientId: body.clientId ?? null,
+        title: body.title,
+        description: body.description ?? null,
+        amount: String(body.amount),
+        startDate: body.startDate,
+        endDate: body.endDate ?? null,
+        status: body.status ?? 'draft',
+        notes: body.notes ?? null,
+      })
+      .returning();
+
+    res.json({ success: true, data: created });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    if (isContractsTableMissingError(error)) {
+      return contractsTableUnavailableResponse(res);
+    }
+    console.error('Admin create contract error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+export async function handleAdminUpdateContract(req: Request, res: Response) {
+  try {
+    const contractId = z.string().uuid().parse(req.params.id);
+    const body = updateContractSchema.parse(req.body);
+
+    const existing = await db.select().from(contracts).where(eq(contracts.id, contractId)).limit(1);
+    const contract = existing[0];
+    if (!contract) {
+      return res.status(404).json({ success: false, error: 'Contract not found' });
+    }
+
+    if (body.clientId) {
+      const clientRow = await db
+        .select()
+        .from(clients)
+        .where(and(eq(clients.id, body.clientId), eq(clients.userId, contract.userId)))
+        .limit(1);
+      if (!clientRow[0]) {
+        return res.status(400).json({ success: false, error: 'Client does not belong to contract user' });
+      }
+    }
+
+    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (body.clientId !== undefined) updates.clientId = body.clientId;
+    if (body.title !== undefined) updates.title = body.title;
+    if (body.description !== undefined) updates.description = body.description;
+    if (body.amount !== undefined) updates.amount = String(body.amount);
+    if (body.startDate !== undefined) updates.startDate = body.startDate;
+    if (body.endDate !== undefined) updates.endDate = body.endDate;
+    if (body.status !== undefined) updates.status = body.status;
+    if (body.notes !== undefined) updates.notes = body.notes;
+
+    if (Object.keys(updates).length === 1) {
+      return res.status(400).json({ success: false, error: 'No contract fields to update' });
+    }
+
+    const [updated] = await db
+      .update(contracts)
+      .set(updates)
+      .where(eq(contracts.id, contractId))
+      .returning();
+
+    res.json({ success: true, data: updated });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    if (isContractsTableMissingError(error)) {
+      return contractsTableUnavailableResponse(res);
+    }
+    console.error('Admin update contract error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+export async function handleAdminDeleteContract(req: Request, res: Response) {
+  try {
+    const contractId = z.string().uuid().parse(req.params.id);
+    const existing = await db.select().from(contracts).where(eq(contracts.id, contractId)).limit(1);
+    if (!existing[0]) {
+      return res.status(404).json({ success: false, error: 'Contract not found' });
+    }
+
+    await db.delete(contracts).where(eq(contracts.id, contractId));
+    res.json({ success: true });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    if (isContractsTableMissingError(error)) {
+      return contractsTableUnavailableResponse(res);
+    }
+    console.error('Admin delete contract error:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+}
+
+export async function handleAdminUserDashboard(req: Request, res: Response) {
+  try {
+    const userId = z.string().uuid().parse(req.params.id);
+    const { sessionsLimit, messagesLimit, excludeMock } = userDashboardQuerySchema.parse(req.query);
+
+    const userRows = await db
+      .select()
+      .from(users)
+      .where(
+        and(
+          eq(users.id, userId),
+          excludeMockCondition(users.phone, excludeMock)
+        )
+      )
+      .limit(1);
+
+    const user = userRows[0];
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    const userSessions = await db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.userId, user.id))
+      .orderBy(desc(sessions.lastMessageAt))
+      .limit(sessionsLimit);
+
+    const recentMessages = await db
+      .select({
+        id: messages.id,
+        sessionId: messages.sessionId,
+        phone: messages.phone,
+        role: messages.role,
+        flowState: messages.flowState,
+        content: messages.content,
+        createdAt: messages.createdAt,
+      })
+      .from(messages)
+      .where(eq(messages.phone, user.phone))
+      .orderBy(desc(messages.createdAt))
+      .limit(messagesLimit);
+
+    const userClients = await db
+      .select()
+      .from(clients)
+      .where(eq(clients.userId, user.id))
+      .orderBy(asc(clients.name));
+
+    const userReceivables = await db
+      .select({
+        id: receivables.id,
+        userId: receivables.userId,
+        clientId: receivables.clientId,
+        description: receivables.description,
+        amount: receivables.amount,
+        dueDate: receivables.dueDate,
+        status: receivables.status,
+        notificationPreference: receivables.notificationPreference,
+        paidAt: receivables.paidAt,
+        notes: receivables.notes,
+        createdAt: receivables.createdAt,
+        updatedAt: receivables.updatedAt,
+        clientName: clients.name,
+      })
+      .from(receivables)
+      .leftJoin(clients, eq(receivables.clientId, clients.id))
+      .where(eq(receivables.userId, user.id))
+      .orderBy(desc(receivables.createdAt));
+
+    let userContracts: Array<{
+      id: string;
+      userId: string;
+      clientId: string | null;
+      title: string;
+      description: string | null;
+      amount: string;
+      startDate: string;
+      endDate: string | null;
+      status: 'draft' | 'active' | 'paused' | 'completed' | 'cancelled';
+      notes: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      clientName: string | null;
+    }> = [];
+    try {
+      userContracts = await db
+        .select({
+          id: contracts.id,
+          userId: contracts.userId,
+          clientId: contracts.clientId,
+          title: contracts.title,
+          description: contracts.description,
+          amount: contracts.amount,
+          startDate: contracts.startDate,
+          endDate: contracts.endDate,
+          status: contracts.status,
+          notes: contracts.notes,
+          createdAt: contracts.createdAt,
+          updatedAt: contracts.updatedAt,
+          clientName: clients.name,
+        })
+        .from(contracts)
+        .leftJoin(clients, eq(contracts.clientId, clients.id))
+        .where(eq(contracts.userId, user.id))
+        .orderBy(desc(contracts.updatedAt));
+    } catch (error) {
+      if (!isContractsTableMissingError(error)) {
+        throw error;
+      }
+    }
+
+    const userCobrancas = await db
+      .select({
+        id: cobrancas.id,
+        userId: cobrancas.userId,
+        receivableId: cobrancas.receivableId,
+        type: cobrancas.type,
+        status: cobrancas.status,
+        sentAt: cobrancas.sentAt,
+        paidAt: cobrancas.paidAt,
+        pixPayload: cobrancas.pixPayload,
+        notes: cobrancas.notes,
+        createdAt: cobrancas.createdAt,
+        updatedAt: cobrancas.updatedAt,
+        receivableDescription: receivables.description,
+        receivableAmount: receivables.amount,
+      })
+      .from(cobrancas)
+      .leftJoin(receivables, eq(cobrancas.receivableId, receivables.id))
+      .where(eq(cobrancas.userId, user.id))
+      .orderBy(desc(cobrancas.createdAt));
+
+    const receivablesAmountTotal = userReceivables
+      .reduce((sum, item) => sum + Number(item.amount), 0)
+      .toFixed(2);
+    const receivablesAmountOpen = userReceivables
+      .filter((item) => item.status === 'pending' || item.status === 'overdue')
+      .reduce((sum, item) => sum + Number(item.amount), 0)
+      .toFixed(2);
+
+    res.json({
+      success: true,
+      data: {
+        user,
+        metrics: {
+          sessions: userSessions.length,
+          messages: recentMessages.length,
+          clients: userClients.length,
+          receivables: userReceivables.length,
+          contracts: userContracts.length,
+          cobrancas: userCobrancas.length,
+          receivablesAmountTotal,
+          receivablesAmountOpen,
+        },
+        sessions: userSessions,
+        recentMessages,
+        clients: userClients,
+        receivables: userReceivables,
+        contracts: userContracts,
+        cobrancas: userCobrancas,
+      },
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
+    }
+    console.error('Admin user dashboard error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
 }

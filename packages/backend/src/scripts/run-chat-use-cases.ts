@@ -31,6 +31,11 @@ interface ConversationMessage {
   createdAt: string;
 }
 
+interface ReceivableListItem {
+  amount?: unknown;
+  clientName?: unknown;
+}
+
 interface DebugStateResponse {
   success: boolean;
   data?: {
@@ -82,6 +87,7 @@ async function main() {
     { name: 'onboarding_happy_path', run: onboardingHappyPath },
     { name: 'financial_direct_create_client', run: financialDirectCreateClient },
     { name: 'financial_update_client_phone_short_message', run: financialUpdateClientPhoneShortMessage },
+    { name: 'financial_recurring_indefinite_monthly', run: financialRecurringIndefiniteMonthly },
     { name: 'financial_intent_signals', run: financialIntentSignals },
   ];
 
@@ -299,6 +305,40 @@ async function financialUpdateClientPhoneShortMessage(ctx: ScenarioContext): Pro
   };
 }
 
+async function financialRecurringIndefiniteMonthly(ctx: ScenarioContext): Promise<ScenarioResult> {
+  const details: string[] = [];
+  await resetToFinancialAssistant(ctx);
+
+  await sendChat(ctx, 'faz direto, cria um cliente chamado Tela');
+  const step = await sendChat(
+    ctx,
+    'faz direto, cria recebiveis recorrentes de 30000 para Tela no ultimo dia util de cada mes de forma indeterminada'
+  );
+  const receivables = await listReceivables(ctx);
+
+  const matching = receivables.filter((item) => {
+    const clientName = typeof item.clientName === 'string' ? item.clientName.toLowerCase() : '';
+    const amountRaw = typeof item.amount === 'string' || typeof item.amount === 'number'
+      ? Number(item.amount)
+      : NaN;
+    return clientName.includes('tela') && Number.isFinite(amountRaw) && Math.abs(amountRaw - 30000) < 0.0001;
+  });
+
+  const pass =
+    step.meta.flowState === 'financial_assistant' &&
+    matching.length >= 24;
+
+  details.push(pass
+    ? `PASS: recurring indefinite flow created ${matching.length} receivables for Tela.`
+    : `FAIL: flow=${step.meta.flowState} matching_receivables=${matching.length}`);
+
+  return {
+    name: 'financial_recurring_indefinite_monthly',
+    passed: pass,
+    details,
+  };
+}
+
 async function financialIntentSignals(ctx: ScenarioContext): Promise<ScenarioResult> {
   const details: string[] = [];
   await resetToFinancialAssistant(ctx);
@@ -420,6 +460,18 @@ async function listClients(ctx: ScenarioContext): Promise<unknown[]> {
   }
 
   const parsed = await response.json() as { success: boolean; data?: unknown[] };
+  return parsed.data ?? [];
+}
+
+async function listReceivables(ctx: ScenarioContext): Promise<ReceivableListItem[]> {
+  const url = `${ctx.baseUrl}/api/receivables?phone=${encodeURIComponent(ctx.phone)}`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`List receivables failed [${response.status}]: ${body}`);
+  }
+
+  const parsed = await response.json() as { success: boolean; data?: ReceivableListItem[] };
   return parsed.data ?? [];
 }
 

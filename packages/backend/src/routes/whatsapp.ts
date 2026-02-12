@@ -489,7 +489,11 @@ function parseFlowSubmission(responseJson: unknown): OnboardingFlowSubmission | 
       : null);
   const rawConfirmOwnership =
     firstString(payload, ['confirm_ownership', 'confirmOwnership', 'ownership_confirmation']) ??
-    firstStringLoose(payload, ['confirm_ownership', 'confirmOwnership', 'ownership_confirmation']);
+    firstStringLoose(payload, ['confirm_ownership', 'confirmOwnership', 'ownership_confirmation']) ??
+    ((firstBoolean(payload, ['confirm_ownership', 'confirmOwnership', 'ownership_confirmation']) ||
+      firstBooleanLoose(payload, ['confirm_ownership', 'confirmOwnership', 'ownership_confirmation']))
+      ? 'sim'
+      : null);
   const rawFlowToken =
     firstString(payload, ['flow_token', 'flowToken']) ??
     firstStringLoose(payload, ['flow_token', 'flowToken']);

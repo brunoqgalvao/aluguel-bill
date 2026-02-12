@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { eq, inArray, or } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { clients, cobrancas, messages, receivables, sessions, users } from '../db/schema.js';
+import { clients, cobrancas, contracts, messages, notifications, payables, receivables, sessions, users } from '../db/schema.js';
 
 interface ResetSummary {
   phoneInput: string;
@@ -11,7 +11,10 @@ interface ResetSummary {
   deletedMessages: number;
   deletedClients: number;
   deletedReceivables: number;
+  deletedPayables: number;
   deletedCobrancas: number;
+  deletedNotifications: number;
+  deletedContracts: number;
 }
 
 async function main() {
@@ -73,6 +76,23 @@ async function main() {
     deletedMessages = deleted.length;
   }
 
+  let deletedNotifications = 0;
+  if (receivableIds.length > 0 || userIds.length > 0) {
+    const conditions = [];
+    if (receivableIds.length > 0) {
+      conditions.push(inArray(notifications.receivableId, receivableIds));
+    }
+    if (userIds.length > 0) {
+      conditions.push(inArray(notifications.userId, userIds));
+    }
+
+    const deleted = await db
+      .delete(notifications)
+      .where(conditions.length === 1 ? conditions[0] : or(...conditions))
+      .returning({ id: notifications.id });
+    deletedNotifications = deleted.length;
+  }
+
   let deletedCobrancas = 0;
   if (receivableIds.length > 0 || userIds.length > 0) {
     const conditions = [];
@@ -94,6 +114,16 @@ async function main() {
     .delete(receivables)
     .where(inArray(receivables.userId, userIds))
     .returning({ id: receivables.id });
+
+  const deletedPayables = await db
+    .delete(payables)
+    .where(inArray(payables.userId, userIds))
+    .returning({ id: payables.id });
+
+  const deletedContracts = await db
+    .delete(contracts)
+    .where(inArray(contracts.userId, userIds))
+    .returning({ id: contracts.id });
 
   const deletedClients = await db
     .delete(clients)
@@ -118,7 +148,10 @@ async function main() {
     deletedMessages,
     deletedClients: deletedClients.length,
     deletedReceivables: deletedReceivables.length,
+    deletedPayables: deletedPayables.length,
     deletedCobrancas,
+    deletedNotifications,
+    deletedContracts: deletedContracts.length,
   };
 
   console.log('[Reset] Concluido com sucesso');

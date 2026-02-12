@@ -13,27 +13,35 @@ import {
 import { handleWhatsAppWebhook, handleWhatsAppVerification } from './routes/whatsapp.js';
 import { handleCreateClient, handleListClients, handleGetClient, handleUpdateClient, handleDeleteClient } from './routes/clients.js';
 import { handleCreateReceivable, handleListReceivables, handleGetReceivable, handleUpdateReceivable, handleDeleteReceivable } from './routes/receivables.js';
+import { handleCreatePayable, handleDeletePayable, handleGetPayable, handleListPayables, handleSendPayableReminder, handleUpdatePayable } from './routes/payables.js';
 import { handleCreateCobranca, handleListCobrancas, handleGetCobranca, handleUpdateCobranca } from './routes/cobrancas.js';
 import {
+  handleAdminCreateClient,
+  handleAdminCreateReceivable,
+  handleAdminCreateContract,
   handleAdminDeleteClient,
+  handleAdminDeleteContract,
   handleAdminDeleteCobranca,
   handleAdminDeleteMessage,
   handleAdminDeleteReceivable,
   handleAdminDeleteSession,
   handleAdminDeleteUser,
   handleAdminListClients,
+  handleAdminListContracts,
   handleAdminListCobrancas,
   handleAdminListMessages,
   handleAdminListReceivables,
   handleAdminListSessions,
   handleAdminListUsers,
   handleAdminOverview,
+  handleAdminUpdateContract,
   handleAdminUpdateClient,
   handleAdminUpdateCobranca,
   handleAdminUpdateMessage,
   handleAdminUpdateReceivable,
   handleAdminUpdateSession,
   handleAdminUpdateUser,
+  handleAdminUserDashboard,
 } from './routes/admin.js';
 import {
   handleMockConversationEvents,
@@ -45,7 +53,7 @@ import { wsManager } from './ws.js';
 const app = express();
 const PORT = Number(process.env.PORT || 3015);
 const WHATSAPP_FLOWS_PRIVATE_KEY_PATH =
-  process.env.WHATSAPP_FLOWS_PRIVATE_KEY_PATH || '/tmp/lev-flows-private.pem';
+  process.env.WHATSAPP_FLOWS_PRIVATE_KEY_PATH || '/tmp/carcap-flows-private.pem';
 const WHATSAPP_FLOWS_PRIVATE_KEY_INLINE = process.env.WHATSAPP_FLOWS_PRIVATE_KEY;
 
 // Middleware
@@ -80,6 +88,14 @@ app.get('/api/receivables/:id', handleGetReceivable);
 app.put('/api/receivables/:id', handleUpdateReceivable);
 app.delete('/api/receivables/:id', handleDeleteReceivable);
 
+// Payables CRUD
+app.post('/api/payables', handleCreatePayable);
+app.get('/api/payables', handleListPayables);
+app.get('/api/payables/:id', handleGetPayable);
+app.put('/api/payables/:id', handleUpdatePayable);
+app.delete('/api/payables/:id', handleDeletePayable);
+app.post('/api/payables/:id/remind', handleSendPayableReminder);
+
 // Cobrancas CRUD
 app.post('/api/cobrancas', handleCreateCobranca);
 app.get('/api/cobrancas', handleListCobrancas);
@@ -90,6 +106,7 @@ app.put('/api/cobrancas/:id', handleUpdateCobranca);
 app.get('/api/admin/overview', handleAdminOverview);
 
 app.get('/api/admin/users', handleAdminListUsers);
+app.get('/api/admin/users/:id/dashboard', handleAdminUserDashboard);
 app.put('/api/admin/users/:id', handleAdminUpdateUser);
 app.delete('/api/admin/users/:id', handleAdminDeleteUser);
 
@@ -102,16 +119,23 @@ app.put('/api/admin/messages/:id', handleAdminUpdateMessage);
 app.delete('/api/admin/messages/:id', handleAdminDeleteMessage);
 
 app.get('/api/admin/clients', handleAdminListClients);
+app.post('/api/admin/clients', handleAdminCreateClient);
 app.put('/api/admin/clients/:id', handleAdminUpdateClient);
 app.delete('/api/admin/clients/:id', handleAdminDeleteClient);
 
 app.get('/api/admin/receivables', handleAdminListReceivables);
+app.post('/api/admin/receivables', handleAdminCreateReceivable);
 app.put('/api/admin/receivables/:id', handleAdminUpdateReceivable);
 app.delete('/api/admin/receivables/:id', handleAdminDeleteReceivable);
 
 app.get('/api/admin/cobrancas', handleAdminListCobrancas);
 app.put('/api/admin/cobrancas/:id', handleAdminUpdateCobranca);
 app.delete('/api/admin/cobrancas/:id', handleAdminDeleteCobranca);
+
+app.post('/api/admin/contracts', handleAdminCreateContract);
+app.get('/api/admin/contracts', handleAdminListContracts);
+app.put('/api/admin/contracts/:id', handleAdminUpdateContract);
+app.delete('/api/admin/contracts/:id', handleAdminDeleteContract);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });

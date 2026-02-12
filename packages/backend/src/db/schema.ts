@@ -17,6 +17,8 @@ export const users = pgTable('users', {
   name: varchar('name', { length: 255 }),
   pixKey: varchar('pix_key', { length: 255 }),
   profession: varchar('profession', { length: 255 }),
+  selfieToken: varchar('selfie_token', { length: 1024 }),
+  selfieConfirmed: boolean('selfie_confirmed').notNull().default(false),
   onboardingState: onboardingStateEnum('onboarding_state').notNull().default('needs_name'),
   flowState: flowStateEnum('flow_state').notNull().default('onboarding'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -60,6 +62,24 @@ export const receivableStatusEnum = pgEnum('receivable_status', [
   'cancelled',
 ]);
 
+export const payableStatusEnum = pgEnum('payable_status', [
+  'pending',
+  'overdue',
+  'paid',
+  'cancelled',
+]);
+
+export const receivableNotificationPreferenceEnum = pgEnum('receivable_notification_preference', [
+  'manual_only',
+  'whatsapp_reminder',
+  'whatsapp_pix',
+]);
+
+export const payableNotificationPreferenceEnum = pgEnum('payable_notification_preference', [
+  'manual_only',
+  'whatsapp_reminder',
+]);
+
 export const cobrancaTypeEnum = pgEnum('cobranca_type', ['reminder', 'pix_link']);
 
 export const cobrancaStatusEnum = pgEnum('cobranca_status', [
@@ -67,6 +87,32 @@ export const cobrancaStatusEnum = pgEnum('cobranca_status', [
   'sent',
   'paid',
   'failed',
+]);
+
+export const notificationKindEnum = pgEnum('notification_kind', [
+  'reminder',
+  'pix_charge',
+]);
+
+export const notificationChannelEnum = pgEnum('notification_channel', [
+  'whatsapp_template',
+  'whatsapp_text',
+  'none',
+]);
+
+export const notificationStatusEnum = pgEnum('notification_status', [
+  'queued',
+  'sent',
+  'failed',
+  'skipped',
+]);
+
+export const contractStatusEnum = pgEnum('contract_status', [
+  'draft',
+  'active',
+  'paused',
+  'completed',
+  'cancelled',
 ]);
 
 export const clients = pgTable('clients', {
@@ -90,7 +136,27 @@ export const receivables = pgTable('receivables', {
   amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
   dueDate: date('due_date').notNull(),
   status: receivableStatusEnum('status').notNull().default('pending'),
+  notificationPreference: receivableNotificationPreferenceEnum('notification_preference')
+    .notNull()
+    .default('manual_only'),
   paidAt: timestamp('paid_at'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const payables = pgTable('payables', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  description: varchar('description', { length: 500 }).notNull(),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  dueDate: date('due_date').notNull(),
+  status: payableStatusEnum('status').notNull().default('pending'),
+  notificationPreference: payableNotificationPreferenceEnum('notification_preference')
+    .notNull()
+    .default('manual_only'),
+  paidAt: timestamp('paid_at'),
+  lastReminderAt: timestamp('last_reminder_at'),
   notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -110,11 +176,51 @@ export const cobrancas = pgTable('cobrancas', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+export const notifications = pgTable('notifications', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  receivableId: uuid('receivable_id').references(() => receivables.id).notNull(),
+  cobrancaId: uuid('cobranca_id').references(() => cobrancas.id),
+  kind: notificationKindEnum('kind').notNull(),
+  channel: notificationChannelEnum('channel').notNull(),
+  status: notificationStatusEnum('status').notNull().default('queued'),
+  recipient: varchar('recipient', { length: 255 }),
+  payload: text('payload'),
+  error: text('error'),
+  sentAt: timestamp('sent_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const contracts = pgTable('contracts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  clientId: uuid('client_id').references(() => clients.id),
+  title: varchar('title', { length: 255 }).notNull(),
+  description: text('description'),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  startDate: date('start_date').notNull(),
+  endDate: date('end_date'),
+  status: contractStatusEnum('status').notNull().default('draft'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export type Client = typeof clients.$inferSelect;
 export type NewClient = typeof clients.$inferInsert;
 
 export type Receivable = typeof receivables.$inferSelect;
 export type NewReceivable = typeof receivables.$inferInsert;
 
+export type Payable = typeof payables.$inferSelect;
+export type NewPayable = typeof payables.$inferInsert;
+
 export type Cobranca = typeof cobrancas.$inferSelect;
 export type NewCobranca = typeof cobrancas.$inferInsert;
+
+export type Contract = typeof contracts.$inferSelect;
+export type NewContract = typeof contracts.$inferInsert;
+
+export type Notification = typeof notifications.$inferSelect;
+export type NewNotification = typeof notifications.$inferInsert;

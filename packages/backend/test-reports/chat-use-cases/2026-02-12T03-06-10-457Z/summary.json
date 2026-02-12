@@ -1,0 +1,20 @@
+{
+  "baseUrl": "http://127.0.0.1:3015",
+  "basePhone": "5511997000000",
+  "outputDir": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-12T03-06-10-457Z",
+  "passed": 1,
+  "total": 1,
+  "allPassed": true,
+  "happyPathTranscript": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-12T03-06-10-457Z/01-onboarding_happy_path.md",
+  "scenarios": [
+    {
+      "name": "onboarding_happy_path",
+      "phone": "mock:5511997000001",
+      "passed": true,
+      "details": [
+        "PASS: onboarding flow reply completed and moved to financial assistant."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/2026-02-12T03-06-10-457Z/01-onboarding_happy_path.md"
+    }
+  ]
+}

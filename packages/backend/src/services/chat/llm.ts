@@ -19,7 +19,7 @@ export async function runAssistant(params: {
 }): Promise<string> {
   const { systemPrompt, messages, tools, userPhone, toolUserContext } = params;
   let currentMessages = [...messages];
-  const allTextParts: string[] = [];
+  let finalText = '';
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const response = await anthropic.messages.create({
@@ -33,7 +33,10 @@ export async function runAssistant(params: {
     const textParts = response.content
       .filter((block): block is Anthropic.TextBlock => block.type === 'text')
       .map((block) => block.text);
-    allTextParts.push(...textParts);
+    const roundText = textParts.join('\n').trim();
+    if (roundText) {
+      finalText = roundText;
+    }
 
     if (response.stop_reason !== 'tool_use') {
       break;
@@ -64,5 +67,5 @@ export async function runAssistant(params: {
     currentMessages.push({ role: 'user', content: toolResults });
   }
 
-  return allTextParts.join('\n').trim() || 'Não consegui processar isso agora. Tente novamente em instantes.';
+  return finalText || 'Não consegui processar isso agora. Tente novamente em instantes.';
 }

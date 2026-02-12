@@ -1,0 +1,65 @@
+{
+  "baseUrl": "http://127.0.0.1:3024",
+  "basePhone": "5511994666777",
+  "outputDir": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check",
+  "passed": 6,
+  "total": 6,
+  "allPassed": true,
+  "happyPathTranscript": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check/02-onboarding_happy_path.md",
+  "scenarios": [
+    {
+      "name": "onboarding_rejects_pix_as_name",
+      "phone": "mock:5511994666701",
+      "passed": true,
+      "details": [
+        "PASS: onboarding rejected PIX-like input as name."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check/01-onboarding_rejects_pix_as_name.md"
+    },
+    {
+      "name": "onboarding_happy_path",
+      "phone": "mock:5511994666702",
+      "passed": true,
+      "details": [
+        "PASS: onboarding flow reply completed and moved to financial assistant."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check/02-onboarding_happy_path.md"
+    },
+    {
+      "name": "financial_direct_create_client",
+      "phone": "mock:5511994666703",
+      "passed": true,
+      "details": [
+        "PASS: direct create client worked and persisted."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check/03-financial_direct_create_client.md"
+    },
+    {
+      "name": "financial_update_client_phone_short_message",
+      "phone": "mock:5511994666704",
+      "passed": true,
+      "details": [
+        "PASS: short message updated client phone and persisted."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check/04-financial_update_client_phone_short_message.md"
+    },
+    {
+      "name": "financial_recurring_indefinite_monthly",
+      "phone": "mock:5511994666705",
+      "passed": true,
+      "details": [
+        "PASS: recurring indefinite flow created 120 receivables for Tela."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check/05-financial_recurring_indefinite_monthly.md"
+    },
+    {
+      "name": "financial_intent_signals",
+      "phone": "mock:5511994666706",
+      "passed": true,
+      "details": [
+        "PASS: mutation intent signal works for non-direct request."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-payables-reminders-check/06-financial_intent_signals.md"
+    }
+  ]
+}

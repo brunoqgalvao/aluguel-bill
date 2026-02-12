@@ -262,6 +262,7 @@ export async function sendWhatsAppListMessage(
 // --- Templates ---
 
 const COBRANCA_TEMPLATE_NAME = process.env.COBRANCA_TEMPLATE_NAME || 'cobranca_lembrete';
+const COBRANCA_PIX_TEMPLATE_NAME = process.env.COBRANCA_PIX_TEMPLATE_NAME || 'cobranca_pix';
 
 interface TemplateParameter {
   type: 'text';
@@ -330,6 +331,34 @@ export async function sendCobrancaTemplate(
         { type: 'text', text: formattedAmount },
         { type: 'text', text: description },
         { type: 'text', text: dueDate },
+      ],
+    },
+  ]);
+}
+
+/**
+ * Send PIX cobranca template with copy-paste code.
+ * Params: clientName, userName, formattedAmount, description, dueDate, pixPayload.
+ */
+export async function sendPixCobrancaTemplate(
+  to: string,
+  clientName: string,
+  userName: string,
+  formattedAmount: string,
+  description: string,
+  dueDate: string,
+  pixPayload: string,
+): Promise<boolean> {
+  return sendWhatsAppTemplate(to, COBRANCA_PIX_TEMPLATE_NAME, 'pt_BR', [
+    {
+      type: 'body',
+      parameters: [
+        { type: 'text', text: clientName },
+        { type: 'text', text: userName },
+        { type: 'text', text: formattedAmount },
+        { type: 'text', text: description },
+        { type: 'text', text: dueDate },
+        { type: 'text', text: pixPayload },
       ],
     },
   ]);

@@ -134,6 +134,8 @@ export async function updateUserOnboarding(params: {
   name: string | null;
   pixKey: string | null;
   profession: string | null;
+  selfieToken: string | null;
+  selfieConfirmed: boolean;
   onboardingState: User['onboardingState'];
   flowState: User['flowState'];
 }): Promise<void> {
@@ -143,6 +145,8 @@ export async function updateUserOnboarding(params: {
       name: params.name,
       pixKey: params.pixKey,
       profession: params.profession,
+      selfieToken: params.selfieToken,
+      selfieConfirmed: params.selfieConfirmed,
       onboardingState: params.onboardingState,
       flowState: params.flowState,
       updatedAt: params.now,

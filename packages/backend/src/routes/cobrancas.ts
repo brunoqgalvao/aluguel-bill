@@ -2,8 +2,8 @@ import { Request, Response } from 'express';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { clients, cobrancas, receivables, users } from '../db/schema.js';
-import { sendWhatsAppText } from '../services/zap-gateway.js';
+import { clients, cobrancas, notifications, receivables, users } from '../db/schema.js';
+import { sendCobrancaTemplate, sendPixCobrancaTemplate } from '../services/zap-gateway.js';
 
 async function resolveUser(phone: string) {
   const result = await db.select().from(users).where(eq(users.phone, phone)).limit(1);
@@ -14,6 +14,7 @@ const createCobrancaSchema = z.object({
   phone: z.string().min(1),
   receivableId: z.string().uuid(),
   type: z.enum(['reminder', 'pix_link']),
+  sendWhatsapp: z.boolean().optional(),
 });
 
 export async function handleCreateCobranca(req: Request, res: Response) {
@@ -33,20 +34,41 @@ export async function handleCreateCobranca(req: Request, res: Response) {
     const row = rows[0];
     if (!row) return res.status(404).json({ success: false, error: 'Receivable not found' });
 
+    const sendWhatsapp = body.type === 'pix_link'
+      ? (body.sendWhatsapp === undefined
+        ? row.receivable.notificationPreference === 'whatsapp_pix'
+        : body.sendWhatsapp === true)
+      : true;
     let pixPayload: string | null = null;
     let sentAt: Date | null = null;
-    let status: 'pending' | 'sent' = 'pending';
+    let status: 'pending' | 'sent' | 'failed' = 'pending';
+    let notificationStatus: 'queued' | 'sent' | 'failed' | 'skipped' = 'queued';
+    let notificationChannel: 'whatsapp_template' | 'none' = 'none';
+    let sendError: string | null = null;
+    let sent = false;
+
+    const amount = parseFloat(row.receivable.amount);
+    const formattedAmount = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const userName = user.name || 'seu credor';
+    const formattedDate = formatDueDate(row.receivable.dueDate);
+    const clientName = row.clientName ?? 'Cliente';
 
     if (body.type === 'reminder') {
       if (!row.clientPhone) {
         return res.status(400).json({ success: false, error: `Client "${row.clientName}" has no phone number` });
       }
-      const amount = parseFloat(row.receivable.amount);
-      const formatted = amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      const msg = `Oi ${row.clientName}! Lembrete: valor de ${formatted} referente a "${row.receivable.description}" com vencimento em ${row.receivable.dueDate}.`;
-      await sendWhatsAppText(row.clientPhone, msg);
-      sentAt = new Date();
-      status = 'sent';
+      notificationChannel = 'whatsapp_template';
+      sent = await sendCobrancaTemplate(
+        row.clientPhone,
+        clientName,
+        userName,
+        formattedAmount,
+        row.receivable.description,
+        formattedDate,
+      );
+      if (!sent) {
+        sendError = 'Falha ao enviar template de cobranca';
+      }
     }
 
     if (body.type === 'pix_link') {
@@ -54,8 +76,39 @@ export async function handleCreateCobranca(req: Request, res: Response) {
         return res.status(400).json({ success: false, error: 'User has no PIX key configured' });
       }
       pixPayload = `PIX:${user.pixKey}|VALOR:${row.receivable.amount}|DESC:${row.receivable.description}`;
-      sentAt = new Date();
-      status = 'sent';
+
+      if (sendWhatsapp) {
+        if (!row.clientPhone) {
+          return res.status(400).json({ success: false, error: `Client "${row.clientName}" has no phone number` });
+        }
+        notificationChannel = 'whatsapp_template';
+        sent = await sendPixCobrancaTemplate(
+          row.clientPhone,
+          clientName,
+          userName,
+          formattedAmount,
+          row.receivable.description,
+          formattedDate,
+          pixPayload,
+        );
+        if (!sent) {
+          sendError = 'Falha ao enviar template PIX';
+        }
+      } else {
+        notificationChannel = 'none';
+        notificationStatus = 'skipped';
+      }
+    }
+
+    if (body.type === 'reminder' || sendWhatsapp) {
+      if (sent) {
+        sentAt = new Date();
+        status = 'sent';
+        notificationStatus = 'sent';
+      } else {
+        status = 'failed';
+        notificationStatus = 'failed';
+      }
     }
 
     const [created] = await db.insert(cobrancas).values({
@@ -67,7 +120,44 @@ export async function handleCreateCobranca(req: Request, res: Response) {
       pixPayload,
     }).returning();
 
-    res.json({ success: true, data: { ...created, clientName: row.clientName } });
+    const [notification] = await db
+      .insert(notifications)
+      .values({
+        userId: user.id,
+        receivableId: body.receivableId,
+        cobrancaId: created.id,
+        kind: body.type === 'reminder' ? 'reminder' : 'pix_charge',
+        channel: notificationChannel,
+        status: notificationStatus,
+        recipient: row.clientPhone,
+        payload: JSON.stringify({
+          type: body.type,
+          amount: row.receivable.amount,
+          dueDate: row.receivable.dueDate,
+          description: row.receivable.description,
+        }),
+        error: sendError,
+        sentAt,
+      })
+      .returning();
+
+    if (sendError) {
+      return res.status(502).json({
+        success: false,
+        error: sendError,
+        data: { ...created, notificationId: notification.id },
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...created,
+        clientName: row.clientName,
+        notificationId: notification.id,
+        whatsappSent: sent,
+      },
+    });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
@@ -75,6 +165,11 @@ export async function handleCreateCobranca(req: Request, res: Response) {
     console.error('Create cobranca error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
+}
+
+function formatDueDate(dateIso: string): string {
+  const [year, month, day] = dateIso.split('-');
+  return `${day}/${month}/${year}`;
 }
 
 export async function handleListCobrancas(req: Request, res: Response) {

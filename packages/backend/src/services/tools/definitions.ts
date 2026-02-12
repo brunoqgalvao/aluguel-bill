@@ -3,8 +3,15 @@ import Anthropic from '@anthropic-ai/sdk';
 export const FINANCIAL_MUTATION_TOOL_NAMES = new Set([
   'create_client',
   'update_client',
+  'create_contract',
+  'create_contract_installments',
+  'cancel_contract_series',
   'create_receivable',
+  'create_recurring_receivables',
   'update_receivable',
+  'create_payable',
+  'update_payable',
+  'send_payable_reminder',
   'create_cobranca',
 ]);
 
@@ -62,6 +69,79 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
     },
   },
 
+  // --- Contracts ---
+  {
+    name: 'create_contract',
+    description: 'Cria um contrato para agrupar recebiveis. Use para contratos fixos, parcelados ou recorrentes.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        client_id: { type: 'string', description: 'UUID do cliente (opcional se client_name fornecido)' },
+        client_name: { type: 'string', description: 'Nome do cliente (opcional, cria cliente se nao existir)' },
+        title: { type: 'string', description: 'Titulo do contrato (opcional)' },
+        description: { type: 'string', description: 'Descricao do contrato (opcional)' },
+        amount: { type: 'number', description: 'Valor de referencia do contrato (opcional, padrao 0)' },
+        start_date: { type: 'string', description: 'Data inicial YYYY-MM-DD (opcional, padrao hoje)' },
+        end_date: { type: 'string', description: 'Data final YYYY-MM-DD (opcional)' },
+        contract_type: { type: 'string', enum: ['custom', 'singleton', 'installments', 'recurring'], description: 'Tipo do contrato' },
+        status: { type: 'string', enum: ['draft', 'active', 'paused', 'completed', 'cancelled'], description: 'Status do contrato' },
+        notes: { type: 'string', description: 'Observacoes (opcional)' },
+      },
+    },
+  },
+  {
+    name: 'list_contracts',
+    description: 'Lista contratos do usuario, com filtro opcional por cliente, status e busca.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        client_id: { type: 'string', description: 'Filtrar por cliente (opcional)' },
+        status: { type: 'string', enum: ['draft', 'active', 'paused', 'completed', 'cancelled'], description: 'Filtrar por status (opcional)' },
+        search: { type: 'string', description: 'Buscar por titulo do contrato (opcional)' },
+      },
+    },
+  },
+  {
+    name: 'create_contract_installments',
+    description: 'Cria varias parcelas (recebiveis) vinculadas a um mesmo contrato. Se contract_id nao for informado, cria um contrato de parcelas.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        contract_id: { type: 'string', description: 'UUID do contrato existente (opcional)' },
+        contract_title: { type: 'string', description: 'Titulo do contrato quando for criar um novo (opcional)' },
+        client_id: { type: 'string', description: 'UUID do cliente (opcional se client_name fornecido e contract_id ausente)' },
+        client_name: { type: 'string', description: 'Nome do cliente (opcional se contract_id ausente)' },
+        description: { type: 'string', description: 'Descricao base das parcelas' },
+        amount: { type: 'number', description: 'Valor de cada parcela em reais' },
+        due_dates: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Lista de vencimentos no formato YYYY-MM-DD',
+        },
+        notification_policy: {
+          type: 'string',
+          enum: ['manual_only', 'whatsapp_reminder', 'whatsapp_pix'],
+          description: 'Preferencia de notificacao para as parcelas criadas',
+        },
+        notes: { type: 'string', description: 'Observacoes (opcional)' },
+      },
+      required: ['amount', 'due_dates'],
+    },
+  },
+  {
+    name: 'cancel_contract_series',
+    description: 'Cancela os recebiveis de uma serie/contrato (status vira cancelled). Use para remover duplicacoes de uma serie inteira.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        contract_id: { type: 'string', description: 'UUID do contrato (recomendado)' },
+        contract_title: { type: 'string', description: 'Titulo do contrato (opcional se contract_id ausente)' },
+        client_name: { type: 'string', description: 'Nome do cliente (opcional para desambiguar)' },
+        include_paid: { type: 'boolean', description: 'Se true, inclui recebiveis pagos no cancelamento (padrao false)' },
+      },
+    },
+  },
+
   // --- Receivables ---
   {
     name: 'create_receivable',
@@ -71,12 +151,45 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
       properties: {
         client_id: { type: 'string', description: 'UUID do cliente (opcional se client_name fornecido)' },
         client_name: { type: 'string', description: 'Nome do cliente (cria automaticamente se nao existir)' },
+        contract_id: { type: 'string', description: 'UUID do contrato (opcional; se ausente, cria contrato singleton automaticamente)' },
         description: { type: 'string', description: 'Descricao do recebivel (ex: "consultoria janeiro")' },
         amount: { type: 'number', description: 'Valor em reais (ex: 1500.00)' },
         due_date: { type: 'string', description: 'Data de vencimento YYYY-MM-DD' },
+        notification_policy: {
+          type: 'string',
+          enum: ['manual_only', 'whatsapp_reminder', 'whatsapp_pix'],
+          description: 'Preferencia de notificacao para este recebivel (padrao: manual_only)',
+        },
         notes: { type: 'string', description: 'Observacoes (opcional)' },
       },
       required: ['description', 'amount', 'due_date'],
+    },
+  },
+  {
+    name: 'create_recurring_receivables',
+    description: 'Cria recebiveis recorrentes mensais para um cliente. Para recorrencia indeterminada, use indefinite=true (gera uma janela longa de meses e evita duplicados existentes).',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        contract_id: { type: 'string', description: 'UUID do contrato recorrente (opcional; se ausente tenta reutilizar contrato recorrente compativel)' },
+        client_id: { type: 'string', description: 'UUID do cliente (opcional se client_name fornecido)' },
+        client_name: { type: 'string', description: 'Nome do cliente (cria automaticamente se nao existir)' },
+        description: { type: 'string', description: 'Descricao base do recebivel recorrente' },
+        amount: { type: 'number', description: 'Valor em reais (ex: 30000.00)' },
+        start_month: { type: 'string', description: 'Mes inicial no formato YYYY-MM (opcional; padrao mes atual)' },
+        due_rule: { type: 'string', enum: ['day_of_month', 'last_day', 'last_business_day'], description: 'Regra de vencimento mensal' },
+        due_day: { type: 'number', description: 'Dia do mes (1-31), usado quando due_rule=day_of_month' },
+        occurrences: { type: 'number', description: 'Quantidade de meses a criar (quando indefinite nao for true)' },
+        indefinite: { type: 'boolean', description: 'Recorrencia sem prazo final; cria janela longa de meses' },
+        seed_months: { type: 'number', description: 'Quantidade de meses para pre-gerar quando indefinite=true (padrao 120)' },
+        notification_policy: {
+          type: 'string',
+          enum: ['manual_only', 'whatsapp_reminder', 'whatsapp_pix'],
+          description: 'Preferencia de notificacao para todos os recebiveis criados',
+        },
+        notes: { type: 'string', description: 'Observacoes (opcional)' },
+      },
+      required: ['description', 'amount'],
     },
   },
   {
@@ -87,6 +200,7 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
       properties: {
         status: { type: 'string', enum: ['pending', 'overdue', 'paid', 'cancelled'], description: 'Filtrar por status (opcional)' },
         client_id: { type: 'string', description: 'Filtrar por cliente (opcional)' },
+        contract_id: { type: 'string', description: 'Filtrar por contrato (opcional)' },
       },
     },
   },
@@ -101,20 +215,92 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
         description: { type: 'string' },
         amount: { type: 'number' },
         due_date: { type: 'string' },
+        notification_policy: {
+          type: 'string',
+          enum: ['manual_only', 'whatsapp_reminder', 'whatsapp_pix'],
+          description: 'Atualiza preferencia de notificacao do recebivel',
+        },
       },
       required: ['receivable_id'],
+    },
+  },
+
+  // --- Payables ---
+  {
+    name: 'create_payable',
+    description: 'Registra uma conta a pagar (despesa do usuario).',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        description: { type: 'string', description: 'Descricao da conta a pagar (ex: "Aluguel escritorio")' },
+        amount: { type: 'number', description: 'Valor em reais (ex: 3500.00)' },
+        due_date: { type: 'string', description: 'Data de vencimento YYYY-MM-DD' },
+        notification_policy: {
+          type: 'string',
+          enum: ['manual_only', 'whatsapp_reminder'],
+          description: 'Preferencia de lembrete para esta conta a pagar',
+        },
+        notes: { type: 'string', description: 'Observacoes (opcional)' },
+      },
+      required: ['description', 'amount', 'due_date'],
+    },
+  },
+  {
+    name: 'list_payables',
+    description: 'Lista contas a pagar do usuario.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        status: { type: 'string', enum: ['pending', 'overdue', 'paid', 'cancelled'], description: 'Filtrar por status (opcional)' },
+      },
+    },
+  },
+  {
+    name: 'update_payable',
+    description: 'Atualiza uma conta a pagar. Use para marcar como paga, cancelar ou alterar dados.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        payable_id: { type: 'string', description: 'UUID da conta a pagar' },
+        status: { type: 'string', enum: ['pending', 'overdue', 'paid', 'cancelled'] },
+        description: { type: 'string' },
+        amount: { type: 'number' },
+        due_date: { type: 'string' },
+        notification_policy: {
+          type: 'string',
+          enum: ['manual_only', 'whatsapp_reminder'],
+          description: 'Atualiza preferencia de lembrete da conta a pagar',
+        },
+      },
+      required: ['payable_id'],
+    },
+  },
+  {
+    name: 'send_payable_reminder',
+    description: 'Envia lembrete de conta a pagar para o proprio usuario no WhatsApp.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        payable_id: { type: 'string', description: 'UUID da conta a pagar' },
+        force: { type: 'boolean', description: 'Se true, envia mesmo que ja tenha enviado hoje ou notification_policy seja manual_only' },
+      },
+      required: ['payable_id'],
     },
   },
 
   // --- Cobrancas ---
   {
     name: 'create_cobranca',
-    description: 'Cria uma cobranca para um recebivel. Politica flow-first: prefira fluxo nativo; use direto apenas se usuario pedir explicitamente. Tipo "reminder" envia lembrete WhatsApp ao cliente. Tipo "pix_link" gera payload PIX.',
+    description: 'Cria uma cobranca para um recebivel. Politica flow-first: prefira fluxo nativo; use direto apenas se usuario pedir explicitamente. Tipo "reminder" envia template WhatsApp. Tipo "pix_link" gera payload PIX e pode enviar por WhatsApp (send_whatsapp=true, ou automaticamente quando o recebivel estiver com notification_preference=whatsapp_pix).',
     input_schema: {
       type: 'object' as const,
       properties: {
         receivable_id: { type: 'string', description: 'UUID do recebivel a cobrar' },
         type: { type: 'string', enum: ['reminder', 'pix_link'], description: 'Tipo da cobranca' },
+        send_whatsapp: {
+          type: 'boolean',
+          description: 'Quando type=pix_link, envia template WhatsApp com o codigo PIX para o cliente (requer telefone cadastrado).',
+        },
       },
       required: ['receivable_id', 'type'],
     },

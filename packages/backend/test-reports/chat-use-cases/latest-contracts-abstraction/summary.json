@@ -1,0 +1,65 @@
+{
+  "baseUrl": "http://127.0.0.1:3015",
+  "basePhone": "5511997700000",
+  "outputDir": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction",
+  "passed": 5,
+  "total": 6,
+  "allPassed": false,
+  "happyPathTranscript": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction/02-onboarding_happy_path.md",
+  "scenarios": [
+    {
+      "name": "onboarding_rejects_pix_as_name",
+      "phone": "mock:5511997700001",
+      "passed": true,
+      "details": [
+        "PASS: onboarding rejected PIX-like input as name."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction/01-onboarding_rejects_pix_as_name.md"
+    },
+    {
+      "name": "onboarding_happy_path",
+      "phone": "mock:5511997700002",
+      "passed": true,
+      "details": [
+        "PASS: onboarding flow reply completed and moved to financial assistant."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction/02-onboarding_happy_path.md"
+    },
+    {
+      "name": "financial_direct_create_client",
+      "phone": "mock:5511997700003",
+      "passed": true,
+      "details": [
+        "PASS: direct create client worked and persisted."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction/03-financial_direct_create_client.md"
+    },
+    {
+      "name": "financial_update_client_phone_short_message",
+      "phone": "mock:5511997700004",
+      "passed": true,
+      "details": [
+        "PASS: short message updated client phone and persisted."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction/04-financial_update_client_phone_short_message.md"
+    },
+    {
+      "name": "financial_recurring_indefinite_monthly",
+      "phone": "mock:5511997700005",
+      "passed": false,
+      "details": [
+        "FAIL: List receivables failed [500]: {\"success\":false,\"error\":\"Internal server error\"}"
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction/05-financial_recurring_indefinite_monthly.md"
+    },
+    {
+      "name": "financial_intent_signals",
+      "phone": "mock:5511997700006",
+      "passed": true,
+      "details": [
+        "PASS: mutation intent signal works for non-direct request."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/test-reports/chat-use-cases/latest-contracts-abstraction/06-financial_intent_signals.md"
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "baseUrl": "http://127.0.0.1:3022",
+  "basePhone": "5511991999777",
+  "outputDir": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2",
+  "passed": 6,
+  "total": 6,
+  "allPassed": true,
+  "happyPathTranscript": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2/02-onboarding_happy_path.md",
+  "scenarios": [
+    {
+      "name": "onboarding_rejects_pix_as_name",
+      "phone": "mock:5511991999701",
+      "passed": true,
+      "details": [
+        "PASS: onboarding rejected PIX-like input as name."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2/01-onboarding_rejects_pix_as_name.md"
+    },
+    {
+      "name": "onboarding_happy_path",
+      "phone": "mock:5511991999702",
+      "passed": true,
+      "details": [
+        "PASS: onboarding flow reply completed and moved to financial assistant."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2/02-onboarding_happy_path.md"
+    },
+    {
+      "name": "financial_direct_create_client",
+      "phone": "mock:5511991999703",
+      "passed": true,
+      "details": [
+        "PASS: direct create client worked and persisted."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2/03-financial_direct_create_client.md"
+    },
+    {
+      "name": "financial_update_client_phone_short_message",
+      "phone": "mock:5511991999704",
+      "passed": true,
+      "details": [
+        "PASS: short message updated client phone and persisted."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2/04-financial_update_client_phone_short_message.md"
+    },
+    {
+      "name": "financial_recurring_indefinite_monthly",
+      "phone": "mock:5511991999705",
+      "passed": true,
+      "details": [
+        "PASS: recurring indefinite flow created 120 receivables for Tela."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2/05-financial_recurring_indefinite_monthly.md"
+    },
+    {
+      "name": "financial_intent_signals",
+      "phone": "mock:5511991999706",
+      "passed": true,
+      "details": [
+        "PASS: mutation intent signal works for non-direct request."
+      ],
+      "transcriptFile": "/Users/brunogalvao/claude-projects/carcap-manual/packages/backend/packages/backend/test-reports/chat-use-cases/latest-post-neon-check-3022-fix2/06-financial_intent_signals.md"
+    }
+  ]
+}

@@ -24,20 +24,19 @@ export async function applyOnboardingFlowSubmission(
   let name = user.name ?? null;
   let pixKey = user.pixKey ?? null;
   let profession = user.profession ?? null;
+  let selfieToken = user.selfieToken ?? null;
+  let selfieConfirmed = user.selfieConfirmed ?? false;
   let applied = false;
   let rejectedByOwnership = false;
   let objectiveMissing = false;
-  let selfieMissing = false;
 
   const normalizedName = normalizeField(submission.name);
   const normalizedPix = normalizeField(submission.pixKey);
   const normalizedProfession = normalizeProfessionValue(submission.profession);
+  const normalizedSelfieToken = normalizeField(submission.selfieToken);
+  const normalizedSelfieConfirmed = normalizeOwnershipChoice(submission.selfieConfirmed);
   const normalizedConfirmOwnership = normalizeOwnershipChoice(submission.confirmOwnership);
   const normalizedObjective = normalizeField(submission.objective);
-  const hasSelfie =
-    Boolean(normalizeField(submission.selfieToken)) ||
-    normalizeOwnershipChoice(submission.selfieConfirmed) === 'sim';
-
   if (normalizedConfirmOwnership === 'nao') {
     rejectedByOwnership = true;
     return {
@@ -49,6 +48,26 @@ export async function applyOnboardingFlowSubmission(
       missingFields: getMissingFields(user.onboardingState as OnboardingState),
       pixKey: user.pixKey,
     };
+  }
+
+  if (normalizedSelfieToken && normalizedSelfieToken !== selfieToken) {
+    selfieToken = normalizedSelfieToken;
+    applied = true;
+  }
+
+  if (normalizedSelfieConfirmed === 'sim' && selfieConfirmed !== true) {
+    selfieConfirmed = true;
+    applied = true;
+  }
+
+  if (normalizedSelfieConfirmed === 'nao' && selfieConfirmed !== false) {
+    selfieConfirmed = false;
+    applied = true;
+  }
+
+  if (normalizedConfirmOwnership === 'sim' && selfieConfirmed !== true) {
+    selfieConfirmed = true;
+    applied = true;
   }
 
   if (nextOnboardingState === 'needs_name' && normalizedName) {
@@ -69,9 +88,8 @@ export async function applyOnboardingFlowSubmission(
   if (nextOnboardingState === 'needs_profession' && professionForCompletion) {
     profession = professionForCompletion;
     objectiveMissing = !normalizedObjective;
-    selfieMissing = !hasSelfie;
 
-    if (objectiveMissing || selfieMissing) {
+    if (objectiveMissing) {
       nextOnboardingState = 'needs_profession';
       nextFlowState = 'onboarding';
       applied = true;
@@ -89,6 +107,8 @@ export async function applyOnboardingFlowSubmission(
       name,
       pixKey,
       profession,
+      selfieToken,
+      selfieConfirmed,
       onboardingState: nextOnboardingState,
       flowState: nextFlowState,
     });
@@ -103,7 +123,6 @@ export async function applyOnboardingFlowSubmission(
     missingFields: [
       ...getMissingFields(nextOnboardingState),
       ...(objectiveMissing ? ['objective' as const] : []),
-      ...(selfieMissing ? ['selfie' as const] : []),
     ],
     pixKey,
   };

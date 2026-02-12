@@ -143,6 +143,8 @@ export async function handleResetUserOnboarding(req: Request, res: Response) {
               name: null,
               pixKey: null,
               profession: null,
+              selfieToken: null,
+              selfieConfirmed: false,
             }
           : {}),
         updatedAt: new Date(),

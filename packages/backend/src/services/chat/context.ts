@@ -17,6 +17,8 @@ export function buildToolContext(
         name: user.name ?? null,
         profession: user.profession ?? null,
         pixKeySet: Boolean(user.pixKey),
+        selfieTokenSet: Boolean(user.selfieToken),
+        selfieConfirmed: user.selfieConfirmed,
       };
     }
 

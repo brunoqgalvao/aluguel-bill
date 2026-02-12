@@ -315,6 +315,7 @@
                     "pix_key": "${data.pix_key}",
                     "profession": "${data.profession}",
                     "objective": "${data.objective}",
+                    "selfie_photo": "${form.selfie_photo}",
                     "selfie_confirmed": "${form.selfie_confirmed}"
                   }
                 }
@@ -346,6 +347,10 @@
           "type": "string",
           "__example__": "organizar_financas"
         },
+        "selfie_photo": {
+          "type": "string",
+          "__example__": "selfie_media_id"
+        },
         "selfie_confirmed": {
           "type": "string",
           "__example__": "true"
@@ -360,11 +365,15 @@
           },
           {
             "type": "TextBody",
+            "text": "Revise as respostas acima e confirme para concluir."
+          },
+          {
+            "type": "TextBody",
             "text": "Nome: ${data.full_name}"
           },
           {
             "type": "TextBody",
-            "text": "Chave Pix: ${data.pix_key}"
+            "text": "Pix: ${data.pix_key}"
           },
           {
             "type": "TextBody",
@@ -394,8 +403,10 @@
                     "pix_key": "${data.pix_key}",
                     "profession": "${data.profession}",
                     "objective": "${data.objective}",
-                    "selfie_confirmed": "${data.selfie_confirmed}",
-                    "confirm_ownership": "${data.selfie_confirmed}"
+                    "selfie_photo": "${data.selfie_photo}",
+                    "selfie_token": "${data.selfie_photo}",
+                    "selfie_confirmed": "${form.confirm_finish}",
+                    "confirm_ownership": "${form.confirm_finish}"
                   }
                 }
               }

@@ -24,6 +24,10 @@ Validate that conversational onboarding and financial operations are healthy, ob
 - Sequence: cria cliente -> lista clientes -> envia `telefone +55...`.
 - Expected: telefone do cliente atualizado e persistido.
 
+6. `financial_recurring_indefinite_monthly`
+- Sequence: cria cliente -> solicita recebiveis recorrentes mensais indeterminados.
+- Expected: assistente cria lote recorrente (>=24 recebiveis) sem inventar totais.
+
 ## How To Run
 Prerequisite: backend running locally.
 
