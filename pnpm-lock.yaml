@@ -70,7 +70,57 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
+  packages/backoffice:
+    dependencies:
+      svelte:
+        specifier: ^4.2.8
+        version: 4.2.20
+    devDependencies:
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^3.0.1
+        version: 3.1.2(svelte@4.2.20)(vite@5.4.21(@types/node@22.19.11))
+      '@tsconfig/svelte':
+        specifier: ^5.0.2
+        version: 5.0.7
+      svelte-check:
+        specifier: ^3.6.2
+        version: 3.8.6(postcss@8.5.6)(svelte@4.2.20)
+      tslib:
+        specifier: ^2.6.2
+        version: 2.8.1
+      typescript:
+        specifier: ^5.3.3
+        version: 5.9.3
+      vite:
+        specifier: ^5.0.11
+        version: 5.4.21(@types/node@22.19.11)
+
   packages/mock_whatsapp:
+    dependencies:
+      svelte:
+        specifier: ^4.2.8
+        version: 4.2.20
+    devDependencies:
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^3.0.1
+        version: 3.1.2(svelte@4.2.20)(vite@5.4.21(@types/node@22.19.11))
+      '@tsconfig/svelte':
+        specifier: ^5.0.2
+        version: 5.0.7
+      svelte-check:
+        specifier: ^3.6.2
+        version: 3.8.6(postcss@8.5.6)(svelte@4.2.20)
+      tslib:
+        specifier: ^2.6.2
+        version: 2.8.1
+      typescript:
+        specifier: ^5.3.3
+        version: 5.9.3
+      vite:
+        specifier: ^5.0.11
+        version: 5.4.21(@types/node@22.19.11)
+
+  packages/website:
     dependencies:
       svelte:
         specifier: ^4.2.8

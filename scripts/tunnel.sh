@@ -4,10 +4,36 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKEND_ENV_FILE="${BACKEND_ENV_FILE:-$SCRIPT_DIR/../packages/backend/.env}"
+
+if [ -f "$BACKEND_ENV_FILE" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+
+    if [[ "$line" != *=* ]]; then
+      continue
+    fi
+
+    key="${line%%=*}"
+    value="${line#*=}"
+
+    if [ -z "${!key:-}" ]; then
+      export "$key=$value"
+    fi
+  done < "$BACKEND_ENV_FILE"
+fi
+
 BACKEND_PORT="${BACKEND_PORT:-3015}"
 ZAP_GATEWAY_URL="${ZAP_GATEWAY_URL:-https://zap-gateway-421768392012.us-central1.run.app}"
 ZAP_GATEWAY_API_KEY="${ZAP_GATEWAY_API_KEY:-admin-gateway}"
 WHATSAPP_BUSINESS_NUMBER="${WHATSAPP_BUSINESS_NUMBER:-5511939041011}"
+ONBOARDING_WHATSAPP_FLOW_ID="${ONBOARDING_WHATSAPP_FLOW_ID:-}"
+FINANCIAL_WHATSAPP_FLOW_ID="${FINANCIAL_WHATSAPP_FLOW_ID:-}"
+FLOW_ROUTE_KEYS="${FLOW_ROUTE_KEYS:-}"
+FLOW_TARGET_PATH="${FLOW_TARGET_PATH:-/health}"
 
 # Check ngrok is installed
 if ! command -v ngrok &> /dev/null; then
@@ -40,8 +66,13 @@ if [ -z "$TUNNEL_URL" ]; then
 fi
 
 WEBHOOK_URL="$TUNNEL_URL/webhook/whatsapp"
+if [[ "$FLOW_TARGET_PATH" != /* ]]; then
+  FLOW_TARGET_PATH="/$FLOW_TARGET_PATH"
+fi
+FLOW_TARGET_URL="$TUNNEL_URL$FLOW_TARGET_PATH"
 echo "✅ Tunnel: $TUNNEL_URL"
 echo "📱 Webhook: $WEBHOOK_URL"
+echo "💓 Flow health target: $FLOW_TARGET_URL"
 
 # Register with Zap Gateway
 echo "🔄 Updating Zap Gateway route for $WHATSAPP_BUSINESS_NUMBER..."
@@ -54,6 +85,44 @@ if echo "$RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert 
   echo "✅ Zap Gateway route updated → $WEBHOOK_URL"
 else
   echo "⚠️  Gateway response: $RESULT"
+fi
+
+declare -a FLOW_ROUTE_KEY_LIST=()
+
+if [ -n "$FLOW_ROUTE_KEYS" ]; then
+  IFS=',' read -r -a RAW_KEYS <<< "$FLOW_ROUTE_KEYS"
+  for raw in "${RAW_KEYS[@]}"; do
+    key="$(echo "$raw" | xargs)"
+    if [ -n "$key" ]; then
+      FLOW_ROUTE_KEY_LIST+=("$key")
+    fi
+  done
+else
+  if [ -n "$ONBOARDING_WHATSAPP_FLOW_ID" ]; then
+    FLOW_ROUTE_KEY_LIST+=("carcap-onboarding-$ONBOARDING_WHATSAPP_FLOW_ID")
+  fi
+  if [ -n "$FINANCIAL_WHATSAPP_FLOW_ID" ] && [ "$FINANCIAL_WHATSAPP_FLOW_ID" != "$ONBOARDING_WHATSAPP_FLOW_ID" ]; then
+    FLOW_ROUTE_KEY_LIST+=("carcap-financial-$FINANCIAL_WHATSAPP_FLOW_ID")
+  fi
+fi
+
+if [ ${#FLOW_ROUTE_KEY_LIST[@]} -eq 0 ]; then
+  echo "ℹ️  Skipping flow-route setup (set ONBOARDING_WHATSAPP_FLOW_ID, FINANCIAL_WHATSAPP_FLOW_ID, or FLOW_ROUTE_KEYS)."
+else
+  for ROUTE_KEY in "${FLOW_ROUTE_KEY_LIST[@]}"; do
+    echo "🔄 Updating Zap Gateway flow route '$ROUTE_KEY'..."
+    FLOW_RESULT=$(curl -s -X POST "$ZAP_GATEWAY_URL/api/flow-routes" \
+      -H "x-api-key: $ZAP_GATEWAY_API_KEY" \
+      -H "Content-Type: application/json" \
+      -d "{\"routeKey\": \"$ROUTE_KEY\", \"targetUrl\": \"$FLOW_TARGET_URL\", \"label\": \"CarCap flow ($ROUTE_KEY)\"}")
+
+    if echo "$FLOW_RESULT" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d.get('route_key') or d.get('routeKey') or d.get('id')" 2>/dev/null; then
+      echo "✅ Flow route '$ROUTE_KEY' updated → $FLOW_TARGET_URL"
+      echo "🔗 Set Meta endpoint_uri to: $ZAP_GATEWAY_URL/flows/$ROUTE_KEY"
+    else
+      echo "⚠️  Flow route response: $FLOW_RESULT"
+    fi
+  done
 fi
 
 echo ""

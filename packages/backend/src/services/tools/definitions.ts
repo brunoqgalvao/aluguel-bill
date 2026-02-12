@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { nfseConfig } from '../../modules/nfse/config.js';
 
 export const FINANCIAL_MUTATION_TOOL_NAMES = new Set([
   'create_client',
@@ -13,9 +14,14 @@ export const FINANCIAL_MUTATION_TOOL_NAMES = new Set([
   'update_payable',
   'send_payable_reminder',
   'create_cobranca',
+  'nfse_upload_certificate',
+  'nfse_issue_invoice',
+  'nfse_cancel_invoice',
+  'nfse_send_certificate_flow',
+  'nfse_send_issue_flow',
 ]);
 
-export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
+const BASE_FINANCIAL_TOOLS: Anthropic.Tool[] = [
   // --- Clients ---
   {
     name: 'create_client',
@@ -317,6 +323,106 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
     },
   },
 ];
+
+const NFSE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'nfse_certificate_status',
+    description: 'Mostra o status do certificado digital A1 associado ao usuario para emissao de NFS-e.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {},
+    },
+  },
+  {
+    name: 'nfse_upload_certificate',
+    description: 'Salva/atualiza certificado A1 para emissao de NFS-e (base64 + senha).',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        certificate_base64: { type: 'string', description: 'Conteudo do .pfx em base64' },
+        certificate_password: { type: 'string', description: 'Senha do certificado' },
+        certificate_alias: { type: 'string', description: 'Apelido opcional do certificado' },
+        cpf_cnpj: { type: 'string', description: 'CPF/CNPJ do emissor (opcional)' },
+      },
+      required: ['certificate_base64', 'certificate_password'],
+    },
+  },
+  {
+    name: 'nfse_issue_invoice',
+    description: 'Emite NFS-e de servico via backend fiscal externo.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        service_description: { type: 'string', description: 'Descricao do servico' },
+        service_amount: { type: 'number', description: 'Valor do servico em reais' },
+        issue_date: { type: 'string', description: 'Data de emissao YYYY-MM-DD (opcional)' },
+        customer_name: { type: 'string', description: 'Nome/Razao social do tomador' },
+        customer_cpf_cnpj: { type: 'string', description: 'CPF/CNPJ do tomador' },
+        customer_email: { type: 'string', description: 'Email do tomador (opcional)' },
+        service_code: { type: 'string', description: 'Codigo de servico (opcional)' },
+        municipal_service_code: { type: 'string', description: 'Codigo municipal de servico (opcional)' },
+        city_code: { type: 'string', description: 'Codigo IBGE do municipio (opcional)' },
+        reference: { type: 'string', description: 'Referencia interna (opcional)' },
+        notes: { type: 'string', description: 'Observacoes (opcional)' },
+      },
+      required: ['service_description', 'service_amount', 'customer_name', 'customer_cpf_cnpj'],
+    },
+  },
+  {
+    name: 'nfse_cancel_invoice',
+    description: 'Cancela uma NFS-e previamente emitida.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        invoice_id: { type: 'string', description: 'ID interno da nota no Lev (preferencial)' },
+        external_invoice_id: { type: 'string', description: 'ID externo no backend fiscal (alternativo)' },
+        reason: { type: 'string', description: 'Motivo de cancelamento (opcional)' },
+      },
+    },
+  },
+  {
+    name: 'nfse_list_invoices',
+    description: 'Lista NFS-e do usuario.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        status: { type: 'string', enum: ['processing', 'issued', 'cancelled', 'failed'], description: 'Filtrar por status (opcional)' },
+        limit: { type: 'number', description: 'Quantidade maxima (opcional, padrao 50)' },
+      },
+    },
+  },
+  {
+    name: 'nfse_get_invoice',
+    description: 'Consulta uma NFS-e especifica.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        invoice_id: { type: 'string', description: 'ID interno da nota no Lev (preferencial)' },
+        external_invoice_id: { type: 'string', description: 'ID externo no backend fiscal (alternativo)' },
+      },
+    },
+  },
+  {
+    name: 'nfse_send_certificate_flow',
+    description: 'Dispara no WhatsApp o flow para subir certificado digital A1.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {},
+    },
+  },
+  {
+    name: 'nfse_send_issue_flow',
+    description: 'Dispara no WhatsApp o flow para preencher e emitir NFS-e.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {},
+    },
+  },
+];
+
+export const FINANCIAL_TOOLS: Anthropic.Tool[] = nfseConfig.enabled
+  ? [...BASE_FINANCIAL_TOOLS, ...NFSE_TOOLS]
+  : BASE_FINANCIAL_TOOLS;
 
 export const FINANCIAL_READONLY_TOOLS: Anthropic.Tool[] = FINANCIAL_TOOLS.filter(
   (tool) => !FINANCIAL_MUTATION_TOOL_NAMES.has(tool.name)

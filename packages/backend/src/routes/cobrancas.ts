@@ -49,7 +49,7 @@ export async function handleCreateCobranca(req: Request, res: Response) {
     if (row.clientOptOut) {
       return res.status(400).json({
         success: false,
-        error: `Client "${row.clientName}" opted out of cobranças via WhatsApp`,
+        error: `Client "${row.clientName}" opted out of cobrancas via WhatsApp`,
       });
     }
 

@@ -46,6 +46,9 @@ export function buildToolContext(
         write_ops_default: 'direct_or_flow_optional',
         direct_write_requires_user_opt_in: false,
         financial_flow_configured: Boolean(process.env.FINANCIAL_WHATSAPP_FLOW_ID),
+        nfse_module_enabled: process.env.NFSE_MODULE_ENABLED === 'true',
+        nfse_certificate_flow_configured: Boolean(process.env.NFSE_CERT_WHATSAPP_FLOW_ID),
+        nfse_issue_flow_configured: Boolean(process.env.NFSE_ISSUE_WHATSAPP_FLOW_ID),
       };
     }
   }

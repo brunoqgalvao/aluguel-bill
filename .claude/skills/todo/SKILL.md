@@ -149,7 +149,7 @@ If ambiguous, list the candidates and ask which one.
 When showing the TODO list, use a clean summary format:
 
 ```
-## CarCap TODO - Status
+## Lev TODO - Status
 
 📊 Total: 28 | Open: 22 | Working: 2 | Review: 1 | Done: 3
 

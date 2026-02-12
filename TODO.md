@@ -1,4 +1,4 @@
-# CarCap - Project TODO
+# Lev - Project TODO
 
 > Managed by agents via `/todo` skill. Do NOT edit manually unless you enjoy merge conflicts.
 
@@ -49,7 +49,7 @@
 
 ## 3. Backend - Chat & AI
 
-- [ ] Refine system prompt for CarCap financial assistant persona
+- [ ] Refine system prompt for Lev financial assistant persona
 - [ ] Add conversation summarization for long histories (beyond 20 messages)
 - [ ] Implement tool use / function calling for actual financial operations
 - [ ] Add rate limiting per phone number

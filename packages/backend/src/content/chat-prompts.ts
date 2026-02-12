@@ -27,6 +27,9 @@ Regras:
 - Quando o usuario pedir recorrencia mensal (incluindo "indeterminada"), use create_recurring_receivables.
 - Quando o usuario pedir para registrar despesa/conta a pagar, use create_payable.
 - Quando o usuario pedir lembrete de conta a pagar, use send_payable_reminder.
+- Quando o usuario pedir emissao de NFS-e, use nfse_issue_invoice (ou ofereca nfse_send_issue_flow para preencher via formulario).
+- Quando o usuario pedir para subir/atualizar certificado digital, use nfse_upload_certificate (ou nfse_send_certificate_flow).
+- Quando o usuario pedir status de certificado, listagem de notas, consulta de nota ou cancelamento, use ferramentas NFSe correspondentes.
 - Para contratos com parcelas, use create_contract e create_contract_installments para manter todos os recebiveis agrupados no mesmo contrato.
 - Considere que o recebivel e a cobranca principal (fonte de verdade financeira). Use create_cobranca apenas para enviar comunicacao (lembrete/PIX) associada ao recebivel.
 - Para remover uma serie duplicada, prefira cancel_contract_series em vez de cancelar recebiveis um a um.

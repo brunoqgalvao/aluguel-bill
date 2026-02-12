@@ -1,0 +1,168 @@
+name: Deploy Backend to Cloud Run
+
+on:
+  push:
+    branches: [main, dev]
+
+env:
+  GCP_PROJECT: arnaldo-381317
+  GCP_REGION: us-central1
+  AR_REPO: lev
+  IMAGE_NAME: backend
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set environment
+        id: env
+        run: |
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            echo "SERVICE_NAME=lev-backend" >> "$GITHUB_OUTPUT"
+            echo "ENV=prod" >> "$GITHUB_OUTPUT"
+            echo "WA_NUMBER=5511952132671" >> "$GITHUB_OUTPUT"
+            echo "DB_SECRET=lev-database-url-prod" >> "$GITHUB_OUTPUT"
+          else
+            echo "SERVICE_NAME=lev-backend-dev" >> "$GITHUB_OUTPUT"
+            echo "ENV=dev" >> "$GITHUB_OUTPUT"
+            echo "WA_NUMBER=551152951974" >> "$GITHUB_OUTPUT"
+            echo "DB_SECRET=lev-database-url-dev" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${{ env.GCP_REGION }}-docker.pkg.dev --quiet
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE=${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT }}/${{ env.AR_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          docker build --platform linux/amd64 \
+            -t "$IMAGE" \
+            -f packages/backend/Dockerfile .
+          docker push "$IMAGE"
+
+      - name: Deploy to Cloud Run
+        run: |
+          IMAGE=${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT }}/${{ env.AR_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          ENV=${{ steps.env.outputs.ENV }}
+
+          gcloud run deploy ${{ steps.env.outputs.SERVICE_NAME }} \
+            --image="$IMAGE" \
+            --region=${{ env.GCP_REGION }} \
+            --platform=managed \
+            --allow-unauthenticated \
+            --port=8080 \
+            --memory=512Mi \
+            --cpu=1 \
+            --min-instances=0 \
+            --max-instances=10 \
+            --timeout=1800 \
+            --session-affinity \
+            --set-secrets="\
+          DATABASE_URL=${{ steps.env.outputs.DB_SECRET }}:latest,\
+          ANTHROPIC_API_KEY=lev-anthropic-api-key:latest,\
+          ZAP_GATEWAY_API_KEY=lev-zap-gateway-api-key:latest,\
+          OPENAI_API_KEY=lev-openai-api-key:latest,\
+          META_GRAPH_ACCESS_TOKEN=lev-meta-graph-access-token:latest,\
+          WHATSAPP_FLOWS_PRIVATE_KEY=lev-whatsapp-flows-private-key:latest,\
+          DEBUG_API_TOKEN=lev-debug-api-token:latest" \
+            --set-env-vars="\
+          NODE_ENV=production,\
+          WHATSAPP_BUSINESS_NUMBER=${{ steps.env.outputs.WA_NUMBER }},\
+          WHATSAPP_VERIFY_TOKEN=lev-verify,\
+          ZAP_GATEWAY_URL=https://zap-gateway-421768392012.us-central1.run.app,\
+          MOCK_WHATSAPP_PHONE_PREFIX=mock:,\
+          ONBOARDING_WHATSAPP_FLOW_MODE=published,\
+          FINANCIAL_WHATSAPP_FLOW_MODE=published,\
+          FINANCIAL_FLOW_AUTO_PROMPT=false,\
+          COBRANCA_TEMPLATE_NAME=cobranca_lembrete,\
+          COBRANCA_PIX_TEMPLATE_NAME=cobranca_pix,\
+          META_GRAPH_API_VERSION=v23.0,\
+          META_GRAPH_BASE_URL=https://graph.facebook.com,\
+          PIX_DIRECTORY_PROVIDER=none,\
+          NFSE_MODULE_ENABLED=false" \
+            --quiet
+
+      - name: Get Cloud Run URL
+        id: url
+        run: |
+          URL=$(gcloud run services describe ${{ steps.env.outputs.SERVICE_NAME }} \
+            --region=${{ env.GCP_REGION }} \
+            --format='value(status.url)')
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Deployed to: $URL"
+
+      - name: Set WEBHOOK_BASE_URL on service
+        run: |
+          gcloud run services update ${{ steps.env.outputs.SERVICE_NAME }} \
+            --region=${{ env.GCP_REGION }} \
+            --update-env-vars="WEBHOOK_BASE_URL=${{ steps.url.outputs.url }}" \
+            --quiet
+
+      - name: Register webhook with Zap Gateway
+        run: |
+          WA_NUMBER=${{ steps.env.outputs.WA_NUMBER }}
+          WEBHOOK_URL="${{ steps.url.outputs.url }}/webhook/whatsapp"
+          ZAP_URL="https://zap-gateway-421768392012.us-central1.run.app"
+          ZAP_KEY=$(gcloud secrets versions access latest --secret=lev-zap-gateway-api-key)
+
+          echo "Registering webhook: $WEBHOOK_URL for $WA_NUMBER"
+
+          curl -sf -X PUT "${ZAP_URL}/api/routes/${WA_NUMBER}" \
+            -H "x-api-key: ${ZAP_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "{\"targetUrl\": \"${WEBHOOK_URL}\"}"
+
+          echo ""
+          echo "Webhook registered successfully"
+
+      - name: Register flow routes with Zap Gateway
+        run: |
+          ENV=${{ steps.env.outputs.ENV }}
+          URL=${{ steps.url.outputs.url }}
+          HEALTH_URL="${URL}/health"
+          ZAP_URL="https://zap-gateway-421768392012.us-central1.run.app"
+          ZAP_KEY=$(gcloud secrets versions access latest --secret=lev-zap-gateway-api-key)
+
+          # Flow IDs from GitHub variables (set per environment)
+          if [ "$ENV" = "prod" ]; then
+            ONBOARDING_ID="${{ vars.ONBOARDING_WHATSAPP_FLOW_ID_PROD }}"
+            FINANCIAL_ID="${{ vars.FINANCIAL_WHATSAPP_FLOW_ID_PROD }}"
+          else
+            ONBOARDING_ID="${{ vars.ONBOARDING_WHATSAPP_FLOW_ID_DEV }}"
+            FINANCIAL_ID="${{ vars.FINANCIAL_WHATSAPP_FLOW_ID_DEV }}"
+          fi
+
+          for FLOW_ID in $ONBOARDING_ID $FINANCIAL_ID; do
+            if [ -n "$FLOW_ID" ]; then
+              ROUTE_KEY="lev-flow-${FLOW_ID}"
+              echo "Registering flow route: $ROUTE_KEY -> $HEALTH_URL"
+              curl -sf -X POST "${ZAP_URL}/api/flow-routes" \
+                -H "x-api-key: ${ZAP_KEY}" \
+                -H "Content-Type: application/json" \
+                -d "{\"routeKey\": \"${ROUTE_KEY}\", \"targetUrl\": \"${HEALTH_URL}\", \"label\": \"Lev flow ${ENV} (${FLOW_ID})\"}" || true
+            fi
+          done
+
+      - name: Deployment summary
+        run: |
+          echo "========================================="
+          echo "Deployment complete!"
+          echo "Environment: ${{ steps.env.outputs.ENV }}"
+          echo "Service: ${{ steps.env.outputs.SERVICE_NAME }}"
+          echo "URL: ${{ steps.url.outputs.url }}"
+          echo "WhatsApp: ${{ steps.env.outputs.WA_NUMBER }}"
+          echo "========================================="

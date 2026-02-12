@@ -1,8 +1,8 @@
-# CarCap
+# Lev
 
 ## What Is This
 
-CarCap is a Brazilian fintech AI assistant that helps users manage receivables (recebíveis), billing (cobranças), and clients via WhatsApp. The AI is powered by Claude. The product language is Portuguese (BR).
+Lev is a Brazilian fintech AI assistant that helps users manage receivables (recebíveis), billing (cobranças), and clients via WhatsApp. The AI is powered by Claude. The product language is Portuguese (BR).
 
 WhatsApp-first: users interact through WhatsApp, the backend processes messages with Claude, and a future web dashboard provides full management capabilities.
 

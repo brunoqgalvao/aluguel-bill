@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Start everything: backend, mock_whatsapp, and ngrok tunnel with auto-registration.
-# Ctrl+C kills all three.
+# Start everything: backend, mock_whatsapp, backoffice, website, and ngrok tunnel with auto-registration.
+# Ctrl+C kills all processes.
 
 set -euo pipefail
 
 trap 'kill 0; wait' EXIT INT TERM
 
-# Start backend + mock_whatsapp
-pnpm --parallel --recursive dev &
+# Start backend + mock_whatsapp + backoffice
+pnpm --parallel --filter backend --filter mock_whatsapp --filter backoffice --filter website dev &
 
 # Give backend a moment to bind port 3015
 sleep 3

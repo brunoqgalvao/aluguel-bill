@@ -115,6 +115,19 @@ export const contractStatusEnum = pgEnum('contract_status', [
   'cancelled',
 ]);
 
+export const nfseCertificateStatusEnum = pgEnum('nfse_certificate_status', [
+  'active',
+  'invalid',
+  'revoked',
+]);
+
+export const nfseInvoiceStatusEnum = pgEnum('nfse_invoice_status', [
+  'processing',
+  'issued',
+  'cancelled',
+  'failed',
+]);
+
 export const clients = pgTable('clients', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').references(() => users.id).notNull(),
@@ -206,6 +219,49 @@ export const contracts = pgTable('contracts', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// --- NFSe Module (isolated) ---
+
+export const nfseCertificates = pgTable('nfse_certificates', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull().unique(),
+  provider: varchar('provider', { length: 100 }).notNull().default('external_nfse_backend'),
+  certificateType: varchar('certificate_type', { length: 20 }).notNull().default('A1'),
+  certAlias: varchar('cert_alias', { length: 255 }),
+  encryptedPfxBase64: text('encrypted_pfx_base64').notNull(),
+  encryptedPassword: text('encrypted_password').notNull(),
+  certificateFingerprint: varchar('certificate_fingerprint', { length: 128 }),
+  externalCertificateId: varchar('external_certificate_id', { length: 255 }),
+  status: nfseCertificateStatusEnum('status').notNull().default('active'),
+  lastValidatedAt: timestamp('last_validated_at'),
+  error: text('error'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const nfseInvoices = pgTable('nfse_invoices', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  certificateId: uuid('certificate_id').references(() => nfseCertificates.id),
+  externalInvoiceId: varchar('external_invoice_id', { length: 255 }),
+  number: varchar('number', { length: 100 }),
+  verificationCode: varchar('verification_code', { length: 100 }),
+  status: nfseInvoiceStatusEnum('status').notNull().default('processing'),
+  serviceDescription: varchar('service_description', { length: 500 }),
+  serviceAmount: numeric('service_amount', { precision: 12, scale: 2 }),
+  customerName: varchar('customer_name', { length: 255 }),
+  customerCpfCnpj: varchar('customer_cpf_cnpj', { length: 18 }),
+  issueDate: date('issue_date'),
+  cancelledAt: timestamp('cancelled_at'),
+  cancelReason: text('cancel_reason'),
+  pdfUrl: text('pdf_url'),
+  xmlUrl: text('xml_url'),
+  payload: text('payload'),
+  providerResponse: text('provider_response'),
+  error: text('error'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export type Client = typeof clients.$inferSelect;
 export type NewClient = typeof clients.$inferInsert;
 
@@ -223,3 +279,9 @@ export type NewContract = typeof contracts.$inferInsert;
 
 export type Notification = typeof notifications.$inferSelect;
 export type NewNotification = typeof notifications.$inferInsert;
+
+export type NfseCertificate = typeof nfseCertificates.$inferSelect;
+export type NewNfseCertificate = typeof nfseCertificates.$inferInsert;
+
+export type NfseInvoice = typeof nfseInvoices.$inferSelect;
+export type NewNfseInvoice = typeof nfseInvoices.$inferInsert;

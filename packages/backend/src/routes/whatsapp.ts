@@ -32,6 +32,7 @@ import {
   sendWhatsAppMessage,
   sendWhatsAppFlowMessage,
 } from '../services/zap-gateway.js';
+import { maybeHandleNfseFlowReply } from '../modules/nfse/whatsapp-flow.js';
 
 type ParsedInboundKind = 'text' | 'button_reply' | 'list_reply' | 'flow_reply' | 'audio' | 'image' | 'document';
 
@@ -53,6 +54,7 @@ interface ParsedInboundMessage {
   mockTranscription?: string;
   /** For flow replies */
   flowSubmission?: OnboardingFlowSubmission;
+  flowPayload?: Record<string, unknown>;
 }
 
 const ACTION_IDS = {
@@ -279,15 +281,17 @@ function parseInboundMessage(message: any): ParsedInboundMessage | null {
     }
 
     const nfmReply = message.interactive?.nfm_reply;
-    const flowSubmission = parseFlowSubmission(nfmReply?.response_json);
-    if (flowSubmission) {
+    const flowPayload = parseRawFlowPayload(nfmReply?.response_json);
+    if (flowPayload) {
+      const flowSubmission = parseFlowSubmission(flowPayload);
       return {
         kind: 'flow_reply',
         phone,
         messageId,
         text: '[flow_reply]',
         interactiveId: 'flow:reply',
-        flowSubmission,
+        flowSubmission: flowSubmission ?? undefined,
+        flowPayload,
       };
     }
   }
@@ -442,18 +446,7 @@ function parseInlineMockMedia(
 }
 
 function parseFlowSubmission(responseJson: unknown): OnboardingFlowSubmission | null {
-  let payload: Record<string, unknown> | null = null;
-
-  if (typeof responseJson === 'string') {
-    try {
-      payload = JSON.parse(responseJson) as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-  } else if (responseJson && typeof responseJson === 'object') {
-    payload = responseJson as Record<string, unknown>;
-  }
-
+  const payload = parseRawFlowPayload(responseJson);
   if (!payload) {
     return null;
   }
@@ -513,6 +506,26 @@ function parseFlowSubmission(responseJson: unknown): OnboardingFlowSubmission | 
     ...(rawConfirmOwnership ? { confirmOwnership: rawConfirmOwnership } : {}),
     ...(rawFlowToken ? { flowToken: rawFlowToken } : {}),
   };
+}
+
+function parseRawFlowPayload(responseJson: unknown): Record<string, unknown> | null {
+  if (typeof responseJson === 'string') {
+    try {
+      const parsed = JSON.parse(responseJson);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, unknown>;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (responseJson && typeof responseJson === 'object') {
+    return responseJson as Record<string, unknown>;
+  }
+
+  return null;
 }
 
 function firstString(payload: Record<string, unknown>, keys: string[]): string | null {
@@ -752,6 +765,16 @@ function toBooleanValue(value: unknown): boolean | null {
 }
 
 async function handleFlowReply(inbound: ParsedInboundMessage): Promise<void> {
+  if (inbound.flowPayload) {
+    const handledNfse = await maybeHandleNfseFlowReply({
+      phone: inbound.phone,
+      payload: inbound.flowPayload,
+    });
+    if (handledNfse) {
+      return;
+    }
+  }
+
   if (!inbound.flowSubmission) {
     return;
   }

@@ -3,6 +3,9 @@ import 'dotenv/config';
 interface TemplateComponent {
   type: 'BODY';
   text: string;
+  example?: {
+    body_text: string[][];
+  };
 }
 
 interface TemplateDefinition {
@@ -28,7 +31,10 @@ const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     components: [
       {
         type: 'BODY',
-        text: 'Oi {{1}}, lembrete de cobranca do {{2}}.\nValor: {{3}}\nReferente a: {{4}}\nVencimento: {{5}}.',
+        text: 'Oi {{1}}, tudo bem?\n\nEste e um lembrete amigavel enviado por {{2}} sobre um pagamento em aberto.\n\nO valor total devido e {{3}} e se refere a "{{4}}".\n\nA data de vencimento combinada e {{5}}.\n\nSe voce ja realizou o pagamento, por favor desconsidere esta mensagem. Em caso de duvida, responda este WhatsApp.',
+        example: {
+          body_text: [['Cliente Exemplo', 'Lev', 'R$ 1.500,00', 'Parcela mensal', '15/03/2026']],
+        },
       },
     ],
   },
@@ -39,7 +45,17 @@ const TEMPLATE_DEFINITIONS: TemplateDefinition[] = [
     components: [
       {
         type: 'BODY',
-        text: 'Oi {{1}}, cobranca do {{2}}.\nValor: {{3}}\nReferente a: {{4}}\nVencimento: {{5}}\nCodigo PIX copia e cola:\n{{6}}',
+        text: 'Oi {{1}}, tudo bem?\n\n{{2}} esta enviando uma cobranca referente a "{{4}}".\n\nO valor desta cobranca e {{3}} e o vencimento e {{5}}.\n\nPara facilitar o pagamento agora, use o codigo PIX copia e cola abaixo:\n{{6}}\n\nSe voce ja efetuou o pagamento, pode ignorar esta mensagem.',
+        example: {
+          body_text: [[
+            'Cliente Exemplo',
+            'Lev',
+            'R$ 1.500,00',
+            'Parcela mensal',
+            '15/03/2026',
+            '00020126360014BR.GOV.BCB.PIX0114example@example.com',
+          ]],
+        },
       },
     ],
   },

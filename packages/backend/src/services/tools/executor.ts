@@ -3,6 +3,16 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../../db/index.js';
 import { clients, contracts, payables, receivables, notifications, type User } from '../../db/schema.js';
 import { sendCobrancaTemplate, sendPixCobrancaTemplate, sendWhatsAppText } from '../zap-gateway.js';
+import { nfseConfig } from '../../modules/nfse/config.js';
+import {
+  cancelInvoiceForUser,
+  getCertificateByUserId,
+  getInvoiceByIdForUser,
+  issueInvoiceForUser,
+  listInvoicesForUser,
+  saveCertificateForUser,
+} from '../../modules/nfse/service.js';
+import { sendNfseCertificateFlow, sendNfseIssueFlow } from '../../modules/nfse/whatsapp-flow.js';
 
 type DueRule = 'day_of_month' | 'last_day' | 'last_business_day';
 
@@ -61,6 +71,22 @@ export async function executeTool(
         return await handleCreateCobranca(input, user);
       case 'list_cobrancas':
         return await handleListCobrancas(input, user);
+      case 'nfse_certificate_status':
+        return await handleNfseCertificateStatus(input, user);
+      case 'nfse_upload_certificate':
+        return await handleNfseUploadCertificate(input, user);
+      case 'nfse_issue_invoice':
+        return await handleNfseIssueInvoice(input, user);
+      case 'nfse_cancel_invoice':
+        return await handleNfseCancelInvoice(input, user);
+      case 'nfse_list_invoices':
+        return await handleNfseListInvoices(input, user);
+      case 'nfse_get_invoice':
+        return await handleNfseGetInvoice(input, user);
+      case 'nfse_send_certificate_flow':
+        return await handleNfseSendCertificateFlow(user);
+      case 'nfse_send_issue_flow':
+        return await handleNfseSendIssueFlow(user);
       default:
         return { success: false, error: `Unknown tool: ${toolName}` };
     }
@@ -1180,6 +1206,219 @@ async function handleListCobrancas(input: Record<string, unknown>, user: User): 
       receivableAmount: row.receivableAmount,
     })),
   };
+}
+
+function assertNfseEnabled(): string | null {
+  return nfseConfig.enabled ? null : 'Modulo NFSe desabilitado no backend.';
+}
+
+async function handleNfseCertificateStatus(_input: Record<string, unknown>, user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const certificate = await getCertificateByUserId(user.id);
+  if (!certificate) {
+    return {
+      success: true,
+      data: {
+        configured: false,
+      },
+    };
+  }
+
+  return {
+    success: true,
+    data: {
+      configured: true,
+      id: certificate.id,
+      status: certificate.status,
+      certAlias: certificate.certAlias,
+      externalCertificateId: certificate.externalCertificateId,
+      lastValidatedAt: certificate.lastValidatedAt,
+      error: certificate.error,
+      updatedAt: certificate.updatedAt,
+    },
+  };
+}
+
+async function handleNfseUploadCertificate(input: Record<string, unknown>, user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const certificateBase64 = normalizeStringInput(input.certificate_base64);
+  const certificatePassword = normalizeStringInput(input.certificate_password);
+  const certificateAlias = normalizeStringInput(input.certificate_alias);
+  const cpfCnpj = normalizeStringInput(input.cpf_cnpj);
+
+  if (!certificateBase64 || !certificatePassword) {
+    return {
+      success: false,
+      error: 'certificate_base64 e certificate_password sao obrigatorios.',
+    };
+  }
+
+  const result = await saveCertificateForUser(user, {
+    pfxBase64: certificateBase64,
+    password: certificatePassword,
+    alias: certificateAlias,
+    cpfCnpj,
+    syncWithProvider: true,
+  });
+
+  return { success: true, data: result };
+}
+
+async function handleNfseIssueInvoice(input: Record<string, unknown>, user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const serviceDescription = normalizeStringInput(input.service_description);
+  const serviceAmount = normalizeNonNegativeNumberInput(input.service_amount);
+  const customerName = normalizeStringInput(input.customer_name);
+  const customerCpfCnpj = normalizeStringInput(input.customer_cpf_cnpj);
+  const issueDate = normalizeDateInput(input.issue_date);
+  const customerEmail = normalizeStringInput(input.customer_email);
+  const serviceCode = normalizeStringInput(input.service_code);
+  const municipalServiceCode = normalizeStringInput(input.municipal_service_code);
+  const cityCode = normalizeStringInput(input.city_code);
+  const reference = normalizeStringInput(input.reference);
+  const notes = normalizeStringInput(input.notes);
+
+  if (!serviceDescription || serviceAmount === null || serviceAmount <= 0 || !customerName || !customerCpfCnpj) {
+    return {
+      success: false,
+      error: 'Campos obrigatorios: service_description, service_amount (>0), customer_name, customer_cpf_cnpj.',
+    };
+  }
+
+  const created = await issueInvoiceForUser(user, {
+    serviceDescription,
+    serviceAmount,
+    customerName,
+    customerCpfCnpj,
+    issueDate: issueDate || undefined,
+    customerEmail: customerEmail || undefined,
+    serviceCode: serviceCode || undefined,
+    municipalServiceCode: municipalServiceCode || undefined,
+    cityCode: cityCode || undefined,
+    reference: reference || undefined,
+    notes: notes || undefined,
+  });
+
+  return {
+    success: true,
+    data: created,
+  };
+}
+
+async function handleNfseCancelInvoice(input: Record<string, unknown>, user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const invoiceId = normalizeStringInput(input.invoice_id);
+  const externalInvoiceId = normalizeStringInput(input.external_invoice_id);
+  const reason = normalizeStringInput(input.reason);
+
+  if (!invoiceId && !externalInvoiceId) {
+    return {
+      success: false,
+      error: 'Informe invoice_id ou external_invoice_id para cancelar.',
+    };
+  }
+
+  const updated = await cancelInvoiceForUser({
+    userId: user.id,
+    invoiceId: invoiceId || undefined,
+    externalInvoiceId: externalInvoiceId || undefined,
+    reason: reason || undefined,
+  });
+
+  return {
+    success: true,
+    data: updated,
+  };
+}
+
+async function handleNfseListInvoices(input: Record<string, unknown>, user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const status = normalizeStringInput(input.status);
+  const limitRaw = normalizePositiveIntegerInput(input.limit);
+  const limit = limitRaw === null ? undefined : clampInteger(limitRaw, 1, 100);
+
+  const result = await listInvoicesForUser({
+    userId: user.id,
+    status: status || undefined,
+    limit,
+  });
+
+  return {
+    success: true,
+    data: result,
+  };
+}
+
+async function handleNfseGetInvoice(input: Record<string, unknown>, user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const invoiceId = normalizeStringInput(input.invoice_id);
+  const externalInvoiceId = normalizeStringInput(input.external_invoice_id);
+  if (!invoiceId && !externalInvoiceId) {
+    return { success: false, error: 'Informe invoice_id ou external_invoice_id.' };
+  }
+
+  const result = await getInvoiceByIdForUser({
+    userId: user.id,
+    invoiceId: invoiceId || undefined,
+    externalInvoiceId: externalInvoiceId || undefined,
+  });
+
+  return {
+    success: true,
+    data: result,
+  };
+}
+
+async function handleNfseSendCertificateFlow(user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const sent = await sendNfseCertificateFlow(user.phone);
+  if (!sent) {
+    return { success: false, error: 'Flow de certificado NFSe nao configurado ou falha ao enviar.' };
+  }
+
+  return { success: true, data: { sent: true } };
+}
+
+async function handleNfseSendIssueFlow(user: User): Promise<ToolResult> {
+  const disabledMessage = assertNfseEnabled();
+  if (disabledMessage) {
+    return { success: false, error: disabledMessage };
+  }
+
+  const sent = await sendNfseIssueFlow(user.phone);
+  if (!sent) {
+    return { success: false, error: 'Flow de emissao NFSe nao configurado ou falha ao enviar.' };
+  }
+
+  return { success: true, data: { sent: true } };
 }
 
 async function resolveClientForWrite(

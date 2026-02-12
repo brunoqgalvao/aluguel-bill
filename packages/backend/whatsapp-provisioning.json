@@ -1,0 +1,79 @@
+{
+  "$schema": "Tracking manifest for WhatsApp templates and flows across environments.",
+  "instructions": {
+    "templates": "Templates are WABA-level (shared across numbers). Provision once, they apply to both dev and prod. Requires Meta approval for utility/marketing types.",
+    "flows": "Each flow gets a unique ID per creation. Dev and prod get separate flow IDs. After provisioning, update this file AND the GitHub Actions variables.",
+    "sync_process": [
+      "1. Edit flow JSON locally (whatsapp_flows/*.flow.json)",
+      "2. Provision to dev: pnpm --filter backend flow:onboarding:provision",
+      "3. Test on dev environment",
+      "4. Provision same JSON to prod (creates new flow or updates existing)",
+      "5. Update this manifest and GitHub vars with new flow IDs"
+    ]
+  },
+  "templates": [
+    {
+      "name": "cobranca_lembrete",
+      "envVar": "COBRANCA_TEMPLATE_NAME",
+      "category": "UTILITY",
+      "bodyParams": ["clientName", "userName", "amount", "description", "dueDate"],
+      "notes": "Receivable reminder. Must be approved in Meta Business Manager."
+    },
+    {
+      "name": "cobranca_pix",
+      "envVar": "COBRANCA_PIX_TEMPLATE_NAME",
+      "category": "UTILITY",
+      "bodyParams": ["clientName", "userName", "amount", "description", "dueDate", "pixPayload"],
+      "notes": "PIX billing template. Must be approved in Meta Business Manager."
+    }
+  ],
+  "flows": [
+    {
+      "name": "Lev Onboarding",
+      "jsonFile": "whatsapp_flows/onboarding.flow.json",
+      "categories": ["SIGN_UP"],
+      "envVars": {
+        "flowId": "ONBOARDING_WHATSAPP_FLOW_ID",
+        "flowMode": "ONBOARDING_WHATSAPP_FLOW_MODE"
+      },
+      "provisionCommand": "pnpm --filter backend flow:onboarding:provision"
+    },
+    {
+      "name": "Lev Financial",
+      "jsonFile": null,
+      "categories": ["OTHER"],
+      "envVars": {
+        "flowId": "FINANCIAL_WHATSAPP_FLOW_ID",
+        "flowMode": "FINANCIAL_WHATSAPP_FLOW_MODE"
+      },
+      "provisionCommand": null,
+      "notes": "Financial flow - provision script TBD"
+    }
+  ],
+  "environments": {
+    "dev": {
+      "whatsappBusinessNumber": "551152951974",
+      "cloudRunService": "lev-backend-dev",
+      "flowIds": {
+        "ONBOARDING_WHATSAPP_FLOW_ID": "",
+        "FINANCIAL_WHATSAPP_FLOW_ID": ""
+      },
+      "githubVars": {
+        "ONBOARDING_WHATSAPP_FLOW_ID_DEV": "",
+        "FINANCIAL_WHATSAPP_FLOW_ID_DEV": ""
+      }
+    },
+    "prod": {
+      "whatsappBusinessNumber": "5511952132671",
+      "cloudRunService": "lev-backend",
+      "flowIds": {
+        "ONBOARDING_WHATSAPP_FLOW_ID": "",
+        "FINANCIAL_WHATSAPP_FLOW_ID": ""
+      },
+      "githubVars": {
+        "ONBOARDING_WHATSAPP_FLOW_ID_PROD": "",
+        "FINANCIAL_WHATSAPP_FLOW_ID_PROD": ""
+      }
+    }
+  }
+}

@@ -16,6 +16,16 @@ import { handleCreateReceivable, handleListReceivables, handleGetReceivable, han
 import { handleCreatePayable, handleDeletePayable, handleGetPayable, handleListPayables, handleSendPayableReminder, handleUpdatePayable } from './routes/payables.js';
 import { handleCreateCobranca, handleListCobrancas, handleGetCobranca, handleUpdateCobranca } from './routes/cobrancas.js';
 import {
+  handleNfseUploadCertificate,
+  handleNfseCertificateStatus,
+  handleNfseIssueInvoice,
+  handleNfseListInvoices,
+  handleNfseGetInvoice,
+  handleNfseCancelInvoice,
+  handleNfseStartCertificateFlow,
+  handleNfseStartIssueFlow,
+} from './modules/nfse/routes.js';
+import {
   handleAdminCreateClient,
   handleAdminCreateReceivable,
   handleAdminCreateContract,
@@ -57,8 +67,12 @@ const WHATSAPP_FLOWS_PRIVATE_KEY_PATH =
 const WHATSAPP_FLOWS_PRIVATE_KEY_INLINE = process.env.WHATSAPP_FLOWS_PRIVATE_KEY;
 
 // Middleware
+const CORS_ORIGINS = process.env.CORS_ORIGINS
+  ? process.env.CORS_ORIGINS.split(',').map(s => s.trim())
+  : ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175'];
+
 app.use(cors({
-  origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175'],
+  origin: CORS_ORIGINS,
   credentials: true,
 }));
 app.use(express.json());
@@ -101,6 +115,16 @@ app.post('/api/cobrancas', handleCreateCobranca);
 app.get('/api/cobrancas', handleListCobrancas);
 app.get('/api/cobrancas/:id', handleGetCobranca);
 app.put('/api/cobrancas/:id', handleUpdateCobranca);
+
+// NFSe module (isolated from financial core)
+app.post('/api/nfse/certificates', handleNfseUploadCertificate);
+app.get('/api/nfse/certificates/status', handleNfseCertificateStatus);
+app.post('/api/nfse/invoices', handleNfseIssueInvoice);
+app.get('/api/nfse/invoices', handleNfseListInvoices);
+app.get('/api/nfse/invoices/:id', handleNfseGetInvoice);
+app.post('/api/nfse/invoices/:id/cancel', handleNfseCancelInvoice);
+app.post('/api/nfse/flows/certificate/start', handleNfseStartCertificateFlow);
+app.post('/api/nfse/flows/issue/start', handleNfseStartIssueFlow);
 
 // Backoffice admin routes
 app.get('/api/admin/overview', handleAdminOverview);
