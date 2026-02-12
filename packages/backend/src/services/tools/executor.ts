@@ -1,7 +1,7 @@
 import { and, eq, ilike, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { db } from '../../db/index.js';
-import { clients, contracts, payables, receivables, cobrancas, notifications, type User } from '../../db/schema.js';
+import { clients, contracts, payables, receivables, notifications, type User } from '../../db/schema.js';
 import { sendCobrancaTemplate, sendPixCobrancaTemplate, sendWhatsAppText } from '../zap-gateway.js';
 
 type DueRule = 'day_of_month' | 'last_day' | 'last_business_day';
@@ -981,8 +981,14 @@ async function handleSendPayableReminder(input: Record<string, unknown>, user: U
 // --- Cobranca handlers ---
 
 async function handleCreateCobranca(input: Record<string, unknown>, user: User): Promise<ToolResult> {
-  const receivableId = input.receivable_id as string;
-  const type = input.type as 'reminder' | 'pix_link';
+  const receivableId = normalizeStringInput(input.receivable_id);
+  const type = normalizeCobrancaTypeInput(input.type);
+  if (!receivableId) {
+    return { success: false, error: 'receivable_id e obrigatorio.' };
+  }
+  if (!type) {
+    return { success: false, error: 'type invalido. Use reminder ou pix_link.' };
+  }
   const sendWhatsappInput = normalizeBooleanInput(input.send_whatsapp);
 
   // Fetch receivable + client (including opt-out status)
@@ -1010,7 +1016,6 @@ async function handleCreateCobranca(input: Record<string, unknown>, user: User):
 
   let pixPayload: string | null = null;
   let sentAt: Date | null = null;
-  let status: 'pending' | 'sent' | 'failed' = 'pending';
   let notificationStatus: 'queued' | 'sent' | 'failed' | 'skipped' = 'queued';
   let notificationChannel: 'whatsapp_template' | 'none' = 'none';
   let sendError: string | null = null;
@@ -1050,7 +1055,7 @@ async function handleCreateCobranca(input: Record<string, unknown>, user: User):
       formattedDate,
     );
     if (!sent) {
-      sendError = 'Falha ao enviar template de cobranca. Verifique se o template esta aprovado na Meta.';
+      sendError = 'Nao foi possivel enviar a cobranca agora. Tente novamente em instantes.';
     }
   }
 
@@ -1079,7 +1084,7 @@ async function handleCreateCobranca(input: Record<string, unknown>, user: User):
         pixPayload,
       );
       if (!sent) {
-        sendError = 'Falha ao enviar template PIX no WhatsApp. Verifique se o template esta aprovado na Meta.';
+        sendError = 'Nao foi possivel enviar a cobranca agora. Tente novamente em instantes.';
       }
     } else {
       notificationChannel = 'none';
@@ -1090,97 +1095,91 @@ async function handleCreateCobranca(input: Record<string, unknown>, user: User):
   if (type === 'reminder' || sendWhatsapp) {
     if (sent) {
       sentAt = new Date();
-      status = 'sent';
       notificationStatus = 'sent';
     } else {
-      status = 'failed';
       notificationStatus = 'failed';
     }
   }
-
-  const [created] = await db
-    .insert(cobrancas)
-    .values({
-      userId: user.id,
-      receivableId,
-      type,
-      status,
-      sentAt,
-      pixPayload,
-    })
-    .returning();
 
   const [notification] = await db
     .insert(notifications)
     .values({
       userId: user.id,
       receivableId,
-      cobrancaId: created.id,
       kind: type === 'reminder' ? 'reminder' : 'pix_charge',
       channel: notificationChannel,
       status: notificationStatus,
       recipient: row.clientPhone,
-      payload: notificationPayload,
+      payload: JSON.stringify({
+        ...safeJsonParseRecord(notificationPayload),
+        sendWhatsappRequested: sendWhatsapp,
+        pixPayload,
+      }),
       error: sendError,
       sentAt,
     })
     .returning();
 
+  const eventData = mapCommunicationNotification(notification, {
+    clientName: row.clientName,
+    receivableDescription: row.receivable.description,
+    receivableAmount: row.receivable.amount,
+  });
+
   if (sendError) {
     return {
       success: false,
       error: sendError,
-      data: {
-        cobrancaId: created.id,
-        notificationId: notification.id,
-        status: created.status,
-      },
+      data: eventData,
     };
   }
 
   return {
     success: true,
     data: {
-      ...created,
-      clientName: row.clientName,
-      receivableDescription: row.receivable.description,
-      receivableAmount: row.receivable.amount,
+      ...eventData,
       whatsappSent: sent,
-      sendWhatsappRequested: type === 'reminder' ? true : sendWhatsapp,
+      sendWhatsappRequested: sendWhatsapp,
       notificationPreference: row.receivable.notificationPreference,
-      notificationId: notification.id,
     },
   };
 }
 
 async function handleListCobrancas(input: Record<string, unknown>, user: User): Promise<ToolResult> {
-  const conditions = [eq(cobrancas.userId, user.id)];
+  const conditions = [eq(notifications.userId, user.id)];
 
   if (input.receivable_id) {
-    conditions.push(eq(cobrancas.receivableId, input.receivable_id as string));
+    conditions.push(eq(notifications.receivableId, input.receivable_id as string));
   }
-  if (input.status) {
-    conditions.push(eq(cobrancas.status, input.status as any));
+  if (hasOwnInput(input, 'status')) {
+    const normalizedStatus = normalizeCommunicationStatusInput(input.status);
+    if (!normalizedStatus) {
+      return { success: false, error: 'status invalido. Use queued, sent, failed, skipped ou pending.' };
+    }
+    conditions.push(eq(notifications.status, normalizedStatus));
   }
 
   const result = await db
     .select({
-      id: cobrancas.id,
-      type: cobrancas.type,
-      status: cobrancas.status,
-      sentAt: cobrancas.sentAt,
+      notification: notifications,
       receivableDescription: receivables.description,
       receivableAmount: receivables.amount,
       clientName: clients.name,
-      createdAt: cobrancas.createdAt,
     })
-    .from(cobrancas)
-    .leftJoin(receivables, eq(cobrancas.receivableId, receivables.id))
+    .from(notifications)
+    .leftJoin(receivables, eq(notifications.receivableId, receivables.id))
     .leftJoin(clients, eq(receivables.clientId, clients.id))
     .where(and(...conditions))
-    .orderBy(cobrancas.createdAt);
+    .orderBy(notifications.createdAt);
 
-  return { success: true, data: result };
+  return {
+    success: true,
+    data: result.map((row) => mapCommunicationNotification(row.notification, {
+      clientName: row.clientName,
+      receivableDescription: row.receivableDescription,
+      receivableAmount: row.receivableAmount,
+    })),
+  };
 }
 
 async function resolveClientForWrite(
@@ -2065,6 +2064,62 @@ function normalizePayableStatusInput(
   return null;
 }
 
+function normalizeCobrancaTypeInput(value: unknown): 'reminder' | 'pix_link' | null {
+  const normalized = normalizeStringInput(value)?.toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized === 'reminder') return 'reminder';
+  if (normalized === 'pix_link') return 'pix_link';
+  return null;
+}
+
+function normalizeCommunicationStatusInput(
+  value: unknown
+): 'queued' | 'sent' | 'failed' | 'skipped' | null {
+  const normalized = normalizeStringInput(value)?.toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized === 'queued') return 'queued';
+  if (normalized === 'pending') return 'queued';
+  if (normalized === 'sent') return 'sent';
+  if (normalized === 'failed') return 'failed';
+  if (normalized === 'skipped') return 'skipped';
+  return null;
+}
+
+function mapCommunicationNotification(
+  notification: typeof notifications.$inferSelect,
+  context: {
+    clientName: string | null;
+    receivableDescription: string | null;
+    receivableAmount: string | null;
+  }
+) {
+  const payload = safeJsonParseRecord(notification.payload);
+  return {
+    id: notification.id,
+    notificationId: notification.id,
+    userId: notification.userId,
+    receivableId: notification.receivableId,
+    type: notification.kind === 'pix_charge' ? 'pix_link' : 'reminder',
+    status: notification.status,
+    channel: notification.channel,
+    sentAt: notification.sentAt,
+    paidAt: null,
+    pixPayload: typeof payload.pixPayload === 'string' ? payload.pixPayload : null,
+    notes: typeof payload.notes === 'string' ? payload.notes : null,
+    recipient: notification.recipient,
+    error: notification.error,
+    createdAt: notification.createdAt,
+    updatedAt: notification.updatedAt,
+    clientName: context.clientName,
+    receivableDescription: context.receivableDescription,
+    receivableAmount: context.receivableAmount,
+  };
+}
+
 function normalizeNonNegativeNumberInput(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
     return value;
@@ -2107,6 +2162,18 @@ function normalizeDateInput(value: unknown): string | null {
   }
 
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function safeJsonParseRecord(value: string | null): Record<string, unknown> {
+  if (!value) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function formatDueDate(dateIso: string): string {

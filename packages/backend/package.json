@@ -9,6 +9,7 @@
     "db:push": "drizzle-kit push",
     "db:ensure-payables": "tsx src/scripts/ensure-payables-schema.ts",
     "flow:onboarding:provision": "tsx src/scripts/provision-onboarding-flow.ts",
+    "whatsapp:templates:provision": "tsx src/scripts/provision-cobranca-templates.ts",
     "db:reset-user": "tsx src/scripts/reset-user-db.ts",
     "payables:send-reminders": "tsx src/scripts/send-payable-reminders.ts",
     "chat:use-cases": "tsx src/scripts/run-chat-use-cases.ts",

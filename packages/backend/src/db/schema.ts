@@ -180,7 +180,6 @@ export const notifications = pgTable('notifications', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').references(() => users.id).notNull(),
   receivableId: uuid('receivable_id').references(() => receivables.id).notNull(),
-  cobrancaId: uuid('cobranca_id').references(() => cobrancas.id),
   kind: notificationKindEnum('kind').notNull(),
   channel: notificationChannelEnum('channel').notNull(),
   status: notificationStatusEnum('status').notNull().default('queued'),

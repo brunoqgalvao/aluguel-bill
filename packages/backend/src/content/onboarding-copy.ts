@@ -10,7 +10,7 @@ export const ONBOARDING_COPY = {
     'Para iniciar seu cadastro, abra esta conversa no WhatsApp do celular e toque em "Iniciar cadastro".',
 
   learnMore:
-    `No ${BRAND.name} voce organiza recebiveis, cobrancas e clientes no WhatsApp.`,
+    `No ${BRAND.name} voce organiza recebiveis (cobrancas), clientes e comunicacoes no WhatsApp.`,
 
   welcomeInstruction:
     `Bem-vindo ao ${BRAND.name}.\nCom a gente voce pode:\n- Organizar recebiveis\n- Cobrar clientes\n- Acompanhar pagamentos\n\nPara iniciar seu cadastro, abra esta conversa no WhatsApp do celular e toque em "Iniciar cadastro".`,

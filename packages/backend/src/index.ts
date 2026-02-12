@@ -96,7 +96,7 @@ app.put('/api/payables/:id', handleUpdatePayable);
 app.delete('/api/payables/:id', handleDeletePayable);
 app.post('/api/payables/:id/remind', handleSendPayableReminder);
 
-// Cobrancas CRUD
+// Communication events for receivables (legacy route name kept as /cobrancas)
 app.post('/api/cobrancas', handleCreateCobranca);
 app.get('/api/cobrancas', handleListCobrancas);
 app.get('/api/cobrancas/:id', handleGetCobranca);

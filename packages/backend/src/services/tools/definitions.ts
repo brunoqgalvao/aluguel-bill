@@ -291,7 +291,7 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
   // --- Cobrancas ---
   {
     name: 'create_cobranca',
-    description: 'Cria uma cobranca para um recebivel. Politica flow-first: prefira fluxo nativo; use direto apenas se usuario pedir explicitamente. Tipo "reminder" envia template WhatsApp. Tipo "pix_link" gera payload PIX e pode enviar por WhatsApp (send_whatsapp=true, ou automaticamente quando o recebivel estiver com notification_preference=whatsapp_pix).',
+    description: 'Dispara uma comunicacao de cobranca para um recebivel existente e registra o evento em notifications. Tipo "reminder" envia template WhatsApp. Tipo "pix_link" gera payload PIX e pode enviar por WhatsApp (send_whatsapp=true, ou automaticamente quando o recebivel estiver com notification_preference=whatsapp_pix).',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -307,12 +307,12 @@ export const FINANCIAL_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'list_cobrancas',
-    description: 'Lista cobrancas do usuario, opcionalmente filtradas por recebivel.',
+    description: 'Lista eventos de comunicacao de cobranca (notifications) do usuario, opcionalmente filtrados por recebivel.',
     input_schema: {
       type: 'object' as const,
       properties: {
         receivable_id: { type: 'string', description: 'Filtrar por recebivel (opcional)' },
-        status: { type: 'string', enum: ['pending', 'sent', 'paid', 'failed'], description: 'Filtrar por status (opcional)' },
+        status: { type: 'string', enum: ['queued', 'pending', 'sent', 'failed', 'skipped'], description: 'Filtrar por status do evento de comunicacao (opcional)' },
       },
     },
   },

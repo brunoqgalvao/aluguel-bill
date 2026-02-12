@@ -107,9 +107,11 @@ const createReceivableSchema = z.object({
 
 const updateCobrancaSchema = z.object({
   type: z.enum(['reminder', 'pix_link']).optional(),
-  status: z.enum(['pending', 'sent', 'paid', 'failed']).optional(),
+  status: z.enum(['queued', 'pending', 'sent', 'failed', 'skipped']).optional(),
+  channel: z.enum(['whatsapp_template', 'whatsapp_text', 'none']).optional(),
   sentAt: z.string().datetime().nullable().optional(),
-  paidAt: z.string().datetime().nullable().optional(),
+  recipient: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
   pixPayload: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
 });
@@ -159,6 +161,72 @@ function contractsTableUnavailableResponse(res: Response) {
   });
 }
 
+function normalizeCommunicationStatusInput(status: string | undefined): 'queued' | 'sent' | 'failed' | 'skipped' | null {
+  if (!status) {
+    return null;
+  }
+  if (status === 'queued') return 'queued';
+  if (status === 'pending') return 'queued';
+  if (status === 'sent') return 'sent';
+  if (status === 'failed') return 'failed';
+  if (status === 'skipped') return 'skipped';
+  return null;
+}
+
+function parseNotificationPayload(payload: string | null): Record<string, unknown> {
+  if (!payload) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(payload) as Record<string, unknown>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function mapNotificationEventToCobranca(row: {
+  id: string;
+  userId: string;
+  receivableId: string;
+  kind: 'reminder' | 'pix_charge';
+  status: 'queued' | 'sent' | 'failed' | 'skipped';
+  channel: 'whatsapp_template' | 'whatsapp_text' | 'none';
+  sentAt: Date | null;
+  recipient: string | null;
+  payload: string | null;
+  error: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  receivableDescription: string | null;
+  receivableAmount: string | null;
+  clientName: string | null;
+  userPhone: string | null;
+}) {
+  const payload = parseNotificationPayload(row.payload);
+  return {
+    id: row.id,
+    userId: row.userId,
+    receivableId: row.receivableId,
+    type: row.kind === 'pix_charge' ? 'pix_link' : 'reminder',
+    status: row.status,
+    channel: row.channel,
+    sentAt: row.sentAt,
+    paidAt: null,
+    recipient: row.recipient,
+    pixPayload: typeof payload.pixPayload === 'string' ? payload.pixPayload : null,
+    notes: typeof payload.notes === 'string' ? payload.notes : null,
+    error: row.error,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    receivableDescription: row.receivableDescription,
+    receivableAmount: row.receivableAmount,
+    clientName: row.clientName,
+    userPhone: row.userPhone,
+    notificationId: row.id,
+  };
+}
+
 export async function handleAdminOverview(req: Request, res: Response) {
   try {
     const { excludeMock } = overviewQuerySchema.parse(req.query);
@@ -182,7 +250,7 @@ export async function handleAdminOverview(req: Request, res: Response) {
       clientsCount,
       receivablesCount,
       payablesCount,
-      cobrancasCount,
+      notificationEventsCount,
       contractsCount,
       receivablesTotal,
       receivablesOpen,
@@ -217,8 +285,8 @@ export async function handleAdminOverview(req: Request, res: Response) {
         .where(excludeMockCondition(users.phone, excludeMock)),
       db
         .select({ count: count() })
-        .from(cobrancas)
-        .leftJoin(users, eq(cobrancas.userId, users.id))
+        .from(notifications)
+        .leftJoin(users, eq(notifications.userId, users.id))
         .where(excludeMockCondition(users.phone, excludeMock)),
       contractsCountPromise,
       db
@@ -246,7 +314,7 @@ export async function handleAdminOverview(req: Request, res: Response) {
         clients: clientsCount[0]?.count ?? 0,
         receivables: receivablesCount[0]?.count ?? 0,
         payables: payablesCount[0]?.count ?? 0,
-        cobrancas: cobrancasCount[0]?.count ?? 0,
+        cobrancas: notificationEventsCount[0]?.count ?? 0,
         contracts: contractsCount[0]?.count ?? 0,
         receivablesAmountTotal: receivablesTotal[0]?.amount ?? '0',
         receivablesAmountOpen: receivablesOpen[0]?.amount ?? '0',
@@ -988,36 +1056,39 @@ export async function handleAdminDeleteReceivable(req: Request, res: Response) {
 export async function handleAdminListCobrancas(req: Request, res: Response) {
   try {
     const { limit, userId, status, search, excludeMock } = listQuerySchema.parse(req.query);
+    const normalizedStatus = normalizeCommunicationStatusInput(status);
+    if (status && !normalizedStatus) {
+      return res.status(400).json({ success: false, error: 'Invalid status for communication event' });
+    }
 
-    const data = await db
+    const rows = await db
       .select({
-        id: cobrancas.id,
-        userId: cobrancas.userId,
-        receivableId: cobrancas.receivableId,
-        type: cobrancas.type,
-        status: cobrancas.status,
-        sentAt: cobrancas.sentAt,
-        paidAt: cobrancas.paidAt,
-        pixPayload: cobrancas.pixPayload,
-        notes: cobrancas.notes,
-        createdAt: cobrancas.createdAt,
-        updatedAt: cobrancas.updatedAt,
+        id: notifications.id,
+        userId: notifications.userId,
+        receivableId: notifications.receivableId,
+        kind: notifications.kind,
+        status: notifications.status,
+        channel: notifications.channel,
+        sentAt: notifications.sentAt,
+        recipient: notifications.recipient,
+        payload: notifications.payload,
+        error: notifications.error,
+        createdAt: notifications.createdAt,
+        updatedAt: notifications.updatedAt,
         receivableDescription: receivables.description,
         receivableAmount: receivables.amount,
         clientName: clients.name,
         userPhone: users.phone,
       })
-      .from(cobrancas)
-      .leftJoin(receivables, eq(cobrancas.receivableId, receivables.id))
+      .from(notifications)
+      .leftJoin(receivables, eq(notifications.receivableId, receivables.id))
       .leftJoin(clients, eq(receivables.clientId, clients.id))
-      .leftJoin(users, eq(cobrancas.userId, users.id))
+      .leftJoin(users, eq(notifications.userId, users.id))
       .where(
         and(
-          userId ? eq(cobrancas.userId, userId) : undefined,
+          userId ? eq(notifications.userId, userId) : undefined,
           excludeMockCondition(users.phone, excludeMock),
-          status === 'pending' || status === 'sent' || status === 'paid' || status === 'failed'
-            ? eq(cobrancas.status, status)
-            : undefined,
+          normalizedStatus ? eq(notifications.status, normalizedStatus) : undefined,
           search
             ? or(
                 ilike(receivables.description, `%${search}%`),
@@ -1027,71 +1098,139 @@ export async function handleAdminListCobrancas(req: Request, res: Response) {
             : undefined
         )
       )
-      .orderBy(desc(cobrancas.createdAt))
+      .orderBy(desc(notifications.createdAt))
       .limit(limit);
 
-    res.json({ success: true, data });
+    res.json({ success: true, data: rows.map(mapNotificationEventToCobranca) });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
     }
-    console.error('Admin list cobrancas error:', error);
+    console.error('Admin list communication events error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
 }
 
 export async function handleAdminUpdateCobranca(req: Request, res: Response) {
   try {
-    const cobrancaId = z.string().uuid().parse(req.params.id);
+    const notificationId = z.string().uuid().parse(req.params.id);
     const body = updateCobrancaSchema.parse(req.body);
 
-    const existing = await db.select().from(cobrancas).where(eq(cobrancas.id, cobrancaId)).limit(1);
-    if (!existing[0]) {
-      return res.status(404).json({ success: false, error: 'Cobranca not found' });
+    const existingRows = await db
+      .select({
+        id: notifications.id,
+        userId: notifications.userId,
+        receivableId: notifications.receivableId,
+        kind: notifications.kind,
+        status: notifications.status,
+        channel: notifications.channel,
+        sentAt: notifications.sentAt,
+        recipient: notifications.recipient,
+        payload: notifications.payload,
+        error: notifications.error,
+        createdAt: notifications.createdAt,
+        updatedAt: notifications.updatedAt,
+        receivableDescription: receivables.description,
+        receivableAmount: receivables.amount,
+        clientName: clients.name,
+        userPhone: users.phone,
+      })
+      .from(notifications)
+      .leftJoin(receivables, eq(notifications.receivableId, receivables.id))
+      .leftJoin(clients, eq(receivables.clientId, clients.id))
+      .leftJoin(users, eq(notifications.userId, users.id))
+      .where(eq(notifications.id, notificationId))
+      .limit(1);
+    const existing = existingRows[0];
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Communication event not found' });
     }
 
     const updates: Record<string, unknown> = { updatedAt: new Date() };
-    if (body.type !== undefined) updates.type = body.type;
-    if (body.status !== undefined) updates.status = body.status;
+    if (body.type !== undefined) updates.kind = body.type === 'pix_link' ? 'pix_charge' : 'reminder';
+    if (body.channel !== undefined) updates.channel = body.channel;
+    if (body.status !== undefined) {
+      const normalizedStatus = normalizeCommunicationStatusInput(body.status);
+      if (!normalizedStatus) {
+        return res.status(400).json({ success: false, error: 'Invalid status value' });
+      }
+      updates.status = normalizedStatus;
+    }
     if (body.sentAt !== undefined) updates.sentAt = body.sentAt ? new Date(body.sentAt) : null;
-    if (body.paidAt !== undefined) updates.paidAt = body.paidAt ? new Date(body.paidAt) : null;
-    if (body.pixPayload !== undefined) updates.pixPayload = body.pixPayload;
-    if (body.notes !== undefined) updates.notes = body.notes;
-    if (body.status === 'paid' && body.paidAt === undefined) {
-      updates.paidAt = new Date();
+    if (body.recipient !== undefined) updates.recipient = body.recipient;
+    if (body.error !== undefined) updates.error = body.error;
+
+    if (body.pixPayload !== undefined || body.notes !== undefined) {
+      const payload = parseNotificationPayload(existing.payload);
+      if (body.pixPayload !== undefined) payload.pixPayload = body.pixPayload;
+      if (body.notes !== undefined) payload.notes = body.notes;
+      updates.payload = JSON.stringify(payload);
     }
 
-    const [updated] = await db
-      .update(cobrancas)
+    await db
+      .update(notifications)
       .set(updates)
-      .where(eq(cobrancas.id, cobrancaId))
-      .returning();
-    res.json({ success: true, data: updated });
+      .where(eq(notifications.id, notificationId));
+
+    const refreshedRows = await db
+      .select({
+        id: notifications.id,
+        userId: notifications.userId,
+        receivableId: notifications.receivableId,
+        kind: notifications.kind,
+        status: notifications.status,
+        channel: notifications.channel,
+        sentAt: notifications.sentAt,
+        recipient: notifications.recipient,
+        payload: notifications.payload,
+        error: notifications.error,
+        createdAt: notifications.createdAt,
+        updatedAt: notifications.updatedAt,
+        receivableDescription: receivables.description,
+        receivableAmount: receivables.amount,
+        clientName: clients.name,
+        userPhone: users.phone,
+      })
+      .from(notifications)
+      .leftJoin(receivables, eq(notifications.receivableId, receivables.id))
+      .leftJoin(clients, eq(receivables.clientId, clients.id))
+      .leftJoin(users, eq(notifications.userId, users.id))
+      .where(eq(notifications.id, notificationId))
+      .limit(1);
+
+    if (!refreshedRows[0]) {
+      return res.status(404).json({ success: false, error: 'Communication event not found after update' });
+    }
+
+    res.json({ success: true, data: mapNotificationEventToCobranca(refreshedRows[0]) });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
     }
-    console.error('Admin update cobranca error:', error);
+    console.error('Admin update communication event error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
 }
 
 export async function handleAdminDeleteCobranca(req: Request, res: Response) {
   try {
-    const cobrancaId = z.string().uuid().parse(req.params.id);
-    const existing = await db.select().from(cobrancas).where(eq(cobrancas.id, cobrancaId)).limit(1);
+    const notificationId = z.string().uuid().parse(req.params.id);
+    const existing = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(eq(notifications.id, notificationId))
+      .limit(1);
     if (!existing[0]) {
-      return res.status(404).json({ success: false, error: 'Cobranca not found' });
+      return res.status(404).json({ success: false, error: 'Communication event not found' });
     }
 
-    await db.delete(notifications).where(eq(notifications.cobrancaId, cobrancaId));
-    await db.delete(cobrancas).where(eq(cobrancas.id, cobrancaId));
+    await db.delete(notifications).where(eq(notifications.id, notificationId));
     res.json({ success: true });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ success: false, error: 'Invalid request', details: error.errors });
     }
-    console.error('Admin delete cobranca error:', error);
+    console.error('Admin delete communication event error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
 }
@@ -1390,26 +1529,33 @@ export async function handleAdminUserDashboard(req: Request, res: Response) {
       }
     }
 
-    const userCobrancas = await db
+    const userCobrancaEvents = await db
       .select({
-        id: cobrancas.id,
-        userId: cobrancas.userId,
-        receivableId: cobrancas.receivableId,
-        type: cobrancas.type,
-        status: cobrancas.status,
-        sentAt: cobrancas.sentAt,
-        paidAt: cobrancas.paidAt,
-        pixPayload: cobrancas.pixPayload,
-        notes: cobrancas.notes,
-        createdAt: cobrancas.createdAt,
-        updatedAt: cobrancas.updatedAt,
+        id: notifications.id,
+        userId: notifications.userId,
+        receivableId: notifications.receivableId,
+        kind: notifications.kind,
+        status: notifications.status,
+        channel: notifications.channel,
+        sentAt: notifications.sentAt,
+        recipient: notifications.recipient,
+        payload: notifications.payload,
+        error: notifications.error,
+        createdAt: notifications.createdAt,
+        updatedAt: notifications.updatedAt,
         receivableDescription: receivables.description,
         receivableAmount: receivables.amount,
+        clientName: clients.name,
+        userPhone: users.phone,
       })
-      .from(cobrancas)
-      .leftJoin(receivables, eq(cobrancas.receivableId, receivables.id))
-      .where(eq(cobrancas.userId, user.id))
-      .orderBy(desc(cobrancas.createdAt));
+      .from(notifications)
+      .leftJoin(receivables, eq(notifications.receivableId, receivables.id))
+      .leftJoin(clients, eq(receivables.clientId, clients.id))
+      .leftJoin(users, eq(notifications.userId, users.id))
+      .where(eq(notifications.userId, user.id))
+      .orderBy(desc(notifications.createdAt));
+
+    const userCobrancas = userCobrancaEvents.map(mapNotificationEventToCobranca);
 
     const receivablesAmountTotal = userReceivables
       .reduce((sum, item) => sum + Number(item.amount), 0)
